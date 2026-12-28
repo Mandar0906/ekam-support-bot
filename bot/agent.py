@@ -7,6 +7,7 @@ import datetime
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 import psycopg
@@ -48,7 +49,7 @@ def respond(db: Database, session: Session, message: str) -> Reply:
     turn = Turn(message, "")
     try:
         reply = work_out_reply(db, session, turn, deadline=time.monotonic() + config.TIME_LIMIT)
-    except (ModelError, psycopg.Error, psycopg_pool.PoolTimeout) as error:
+    except Exception as error:  # whatever went wrong, the customer gets a person rather than an error page
         # Only the kind of error is logged: details could contain data from the customer's database.
         log.warning("handing off after %s", error if isinstance(error, ModelError) else type(error).__name__)
         reply = handoff()
@@ -72,7 +73,7 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
         messages.append({"role": "assistant", "content": as_text(step)})
 
         if step["action"] == "lookup":
-            feedback = look_up(db, schema, step, turn)
+            feedback = look_up(db, schema, step, turn, deadline)
         elif step["action"] == "handoff":
             return handoff(step["reply"])
         else:
@@ -114,18 +115,26 @@ def similar_values(schema: Schema, message: str) -> list[str]:
     return list(found)[:25]
 
 
-def look_up(db: Database, schema: Schema, step: dict, turn: Turn) -> str:
+def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: float) -> str:
     """Run the requested searches and queries, and write up the results for the model."""
     parts = []
     for phrase in step["search_phrases"][:6]:
         parts.append(f"Stored values like '{phrase}': " + ("; ".join(schema.find_similar(phrase)) or "none"))
-    for query in step["queries"][:6]:
+    queries = step["queries"][:6]
+    # Side by side, and never past the deadline: a query that is still running then is left behind.
+    pool = ThreadPoolExecutor(max(1, len(queries)))
+    running = [pool.submit(db.run_model_query, query) for query in queries]
+    pool.shutdown(wait=False)
+    wait(running, timeout=max(0, deadline - time.monotonic() - 3))
+    for query, future in zip(queries, running):
         try:
-            result = db.run_model_query(query).as_text()
+            result = future.result(timeout=0).as_text()
             turn.queries.append(query)
             turn.results += result + "\n"
         except UnsafeQuery as error:
             result = f"REFUSED: {error}"
+        except (TimeoutError, psycopg_pool.PoolTimeout):
+            result = "ERROR: the query took too long. Try a simpler one."
         except psycopg.Error as error:
             result = f"ERROR: {error.diag.message_primary or type(error).__name__}. {error.diag.message_hint or ''}"
         parts.append(f"{query}\n{result}")

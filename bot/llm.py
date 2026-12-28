@@ -4,6 +4,7 @@ The model never calls tools directly. It fills in a small JSON form (STEP) and a
 which keeps the loop identical for every provider.
 """
 import json
+import time
 
 import anthropic
 import openai
@@ -30,13 +31,22 @@ class ModelError(RuntimeError):
 
 
 def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) -> dict:
-    """Ask for a filled-in form. Falls back to the backup model if the main one fails."""
+    """Ask for a filled-in form, within `timeout` seconds in total.
+
+    A failed call is retried on the backup model if there is one, otherwise on the same model. The SDKs' own
+    retries are off, because each one would start the full timeout again and miss the 30 second limit.
+    """
+    deadline = time.monotonic() + timeout
     call = _ask_anthropic if config.LLM_PROVIDER == "anthropic" else _ask_openai_style
-    models = [m for m in (config.LLM_MODEL, config.LLM_BACKUP_MODEL) if m]
+    backup = config.LLM_BACKUP_MODEL or config.LLM_MODEL
     error = None
-    for model in models:
+    for attempt, model in enumerate((config.LLM_MODEL, backup, backup)):
+        time.sleep(min(attempt, max(0, deadline - time.monotonic())))
+        remaining = deadline - time.monotonic()
+        if remaining < 1:
+            break
         try:
-            form = json.loads(call(model, system, messages, timeout / len(models), schema))
+            form = json.loads(call(model, system, messages, remaining, schema))
             if all(name in form for name in schema["required"]):
                 return form
             error = "incomplete form"
@@ -50,7 +60,7 @@ _clients: dict = {}
 
 def _client(factory, **options):
     if factory not in _clients:
-        _clients[factory] = factory(api_key=config.LLM_API_KEY or "missing", max_retries=2, **options)
+        _clients[factory] = factory(api_key=config.LLM_API_KEY or "missing", max_retries=0, **options)
     return _clients[factory]
 
 
