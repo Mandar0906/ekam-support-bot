@@ -14,3 +14,8 @@ INSERT INTO academy.batch VALUES (201,1,1,'2027-01-04','19:00','Mon Wed Fri',30,
 INSERT INTO academy.stu SELECT i, (ARRAY['Neel Sen','Tara Gill','Omar Qureshi'])[1+i%3], '97'||lpad((i*6421)::text,8,'0') FROM generate_series(1,40) i;
 INSERT INTO academy.enrol SELECT 900+i, 1+i%40, 201+i%6, 5000*(1+i%3), CASE WHEN i%3=0 THEN 0 ELSE 4000 END, CASE WHEN i%8=0 THEN 'dropped' ELSE 'active' END FROM generate_series(1,70) i;
 INSERT INTO academy.kb VALUES ('Is there a certificate?','Yes, after 75% attendance and the final project.'),('Can I pay in instalments?','Fees above Rs 25,000 can be paid in 3 monthly instalments with no interest.'),('What is the refund rule?','Full refund up to 3 days before the batch starts. No refund after that.'),('Are classes recorded?','Online classes are recorded, and recordings stay available for 6 months.');
+CREATE TABLE academy.x_fclt (f_typ text, loc text, tot int, tkn int);
+COMMENT ON TABLE academy.x_fclt IS 'facilities students can use: tot places in total, tkn places taken';
+INSERT INTO academy.x_fclt VALUES ('Reading desk','Library',40,33),('Computer','Lab B',24,24),('Recording booth','Studio',3,1);
+CREATE TABLE academy.zz_tmp_old (a int, b text);
+CREATE VIEW academy.v_fee AS SELECT ttl, fee_inr / nullif(disc_pct, 0) AS odd, fee_inr / disc_pct AS broken FROM academy.crs;

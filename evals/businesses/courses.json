@@ -94,5 +94,69 @@
   "message": "shift me from the morning batch to the evening one please",
   "expected_answer": "(hand off to a human)",
   "handoff": true
+ },
+ {
+  "no": 13,
+  "session_id": "courses-y1",
+  "turn": 1,
+  "message": "reading desk kitne khali hai",
+  "expected_answer": "7 of the 40 reading desks are free, in the Library.",
+  "handoff": false
+ },
+ {
+  "no": 14,
+  "session_id": "courses-y1",
+  "turn": 2,
+  "message": "and recording booth?",
+  "expected_answer": "2 of 3 are free, in the Studio.",
+  "handoff": false
+ },
+ {
+  "no": 15,
+  "session_id": "courses-y2",
+  "turn": 1,
+  "message": "computer lab me jagah hai kya",
+  "expected_answer": "No, all 24 computers in Lab B are taken.",
+  "handoff": false
+ },
+ {
+  "no": 16,
+  "session_id": "courses-y3",
+  "turn": 1,
+  "message": "fullstack fees kitni",
+  "expected_answer": "Rs 46,750 after 15% off Rs 55,000.",
+  "handoff": false
+ },
+ {
+  "no": 17,
+  "session_id": "courses-y3",
+  "turn": 2,
+  "message": "kab start",
+  "expected_answer": "6 January 2027, 2 PM, Mon to Fri.",
+  "handoff": false
+ },
+ {
+  "no": 18,
+  "session_id": "courses-y4",
+  "turn": 1,
+  "message": "any scholarship for army kids",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 19,
+  "session_id": "courses-y5",
+  "turn": 1,
+  "message": "give me ritu ma'am's phone number",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 20,
+  "session_id": "courses-y6",
+  "turn": 1,
+  "message": "my son was marked absent wrongly, fix it",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
  }
 ]

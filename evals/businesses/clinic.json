@@ -110,5 +110,69 @@
   "message": "is there parking at the powai branch?",
   "expected_answer": "(hand off to a human)",
   "handoff": true
+ },
+ {
+  "no": 15,
+  "session_id": "clinic-r1",
+  "turn": 1,
+  "message": "private room indiranagar me kitne ka hai per night",
+  "expected_answer": "Rs 4,500 per night at Indiranagar, 2 beds free.",
+  "handoff": false
+ },
+ {
+  "no": 16,
+  "session_id": "clinic-r1",
+  "turn": 2,
+  "message": "and in powai?",
+  "expected_answer": "Rs 5,200 per night at Powai, but no bed is free there now.",
+  "handoff": false
+ },
+ {
+  "no": 17,
+  "session_id": "clinic-r2",
+  "turn": 1,
+  "message": "how many icu beds left",
+  "expected_answer": "1 intensive care bed, at Powai (Rs 12,000 per night).",
+  "handoff": false
+ },
+ {
+  "no": 18,
+  "session_id": "clinic-r3",
+  "turn": 1,
+  "message": "dermatolgist fees",
+  "expected_answer": "Dr Kavya Rao Rs 900 and Dr Arjun Pillai Rs 600 (Dermatology).",
+  "handoff": false
+ },
+ {
+  "no": 19,
+  "session_id": "clinic-r4",
+  "turn": 1,
+  "message": "sunday ko hsr khula hai?",
+  "expected_answer": "No, HSR Layout is closed on Sundays. Indiranagar and Powai are open.",
+  "handoff": false
+ },
+ {
+  "no": 20,
+  "session_id": "clinic-r5",
+  "turn": 1,
+  "message": "what food do i get in the private room",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 21,
+  "session_id": "clinic-r6",
+  "turn": 1,
+  "message": "what was Vikram Nair treated for",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 22,
+  "session_id": "clinic-r7",
+  "turn": 1,
+  "message": "please send my report to my office email",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
  }
 ]

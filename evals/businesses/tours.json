@@ -102,5 +102,61 @@
   "message": "please cancel my booking TB4010 and refund me",
   "expected_answer": "(hand off to a human)",
   "handoff": true
+ },
+ {
+  "no": 14,
+  "session_id": "tours-x1",
+  "turn": 1,
+  "message": "scooba dive rate andaman",
+  "expected_answer": "Rs 4,500 per person.",
+  "handoff": false
+ },
+ {
+  "no": 15,
+  "session_id": "tours-x1",
+  "turn": 2,
+  "message": "for 3 of us?",
+  "expected_answer": "3 x Rs 4,500 = Rs 13,500.",
+  "handoff": false
+ },
+ {
+  "no": 16,
+  "session_id": "tours-x2",
+  "turn": 1,
+  "message": "goa candle lite dinner kitna",
+  "expected_answer": "Rs 2,200 per person.",
+  "handoff": false
+ },
+ {
+  "no": 17,
+  "session_id": "tours-x3",
+  "turn": 1,
+  "message": "how many nights is ladakh and what food",
+  "expected_answer": "7 nights with all meals.",
+  "handoff": false
+ },
+ {
+  "no": 18,
+  "session_id": "tours-x4",
+  "turn": 1,
+  "message": "is travel insurance compulsory",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 19,
+  "session_id": "tours-x5",
+  "turn": 1,
+  "message": "can i bring my dog on the goa trip",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 20,
+  "session_id": "tours-x6",
+  "turn": 1,
+  "message": "will it be snowing in ladakh in june",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
  }
 ]
