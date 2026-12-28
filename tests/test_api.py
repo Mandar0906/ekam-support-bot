@@ -72,18 +72,37 @@ def test_follow_up_sees_the_conversation(monkeypatch):
     assert "kavya" not in shown[0]
 
 
-def test_every_answer_is_reviewed_even_when_models_are_struggling(monkeypatch):
-    monkeypatch.setattr(llm, "_resting_until", {model: time.monotonic() + 99 for model in config.MODELS})
-    shown = script(monkeypatch, FEE, *[{"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}] * 2)
-    assert say("kavya rao fees", "g")["handoff"] is False and "check your draft" in shown[2]
+KAVYA = {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}
 
 
-def test_an_answer_that_cannot_be_reviewed_in_time_is_handed_off(monkeypatch):
-    script(monkeypatch, FEE, {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}, ModelError("timeout"))
-    assert say("kavya rao fees", "h") == {"answer": prompts.HANDOFF_REPLY, "handoff": True}
-    script(monkeypatch, FEE, {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."})
+def test_when_requests_run_low_only_doubtful_drafts_are_reviewed(monkeypatch):
+    monkeypatch.setattr(agent, "has_room", lambda: False)
+    script(monkeypatch, FEE, KAVYA)
+    assert say("kavya rao fees", "g1")["handoff"] is False
+    nothing_found = {"action": "lookup", "queries": ["SELECT 1 FROM doctors WHERE name = 'x'"]}
+    refused = {"action": "lookup", "queries": ["DROP TABLE doctors"]}
+    for number, doubt in enumerate([nothing_found, refused, {"action": "answer", "reply": "Dr Kavya Rao charges Rs 950."}]):
+        shown = script(monkeypatch, FEE, doubt, KAVYA, KAVYA)
+        assert say("kavya rao fees", f"g2{number}")["handoff"] is False and "check your draft" in shown[3]
+
+
+def test_a_checked_draft_is_sent_when_its_review_cannot_run(monkeypatch):
+    script(monkeypatch, FEE, KAVYA, ModelError("no free requests left"))
+    assert say("kavya rao fees", "h1") == {"answer": "Dr Kavya Rao charges Rs 900.", "handoff": False}
+    script(monkeypatch, FEE, KAVYA)
     monkeypatch.setattr(config, "MAX_STEPS", 2)
-    assert say("kavya rao fees", "i")["handoff"] is True
+    assert say("kavya rao fees", "h2")["handoff"] is False
+
+
+@pytest.mark.parametrize("reply", ["Dr Sunita Verma charges Rs 900.", "Dr Kavya Rao charges Rs 950."])
+def test_a_draft_that_failed_the_check_in_code_is_never_sent(monkeypatch, reply):
+    script(monkeypatch, FEE, {"action": "answer", "reply": reply}, ModelError("no free requests left"))
+    assert say("kavya rao fees", "h3") == {"answer": prompts.HANDOFF_REPLY, "handoff": True}
+
+
+def test_a_draft_the_review_rejected_is_not_sent_later(monkeypatch):
+    script(monkeypatch, FEE, KAVYA, FEE, ModelError("no free requests left"))
+    assert say("kavya rao fees", "h4")["handoff"] is True
 
 
 def test_a_draft_changed_after_the_review_is_reviewed_again(monkeypatch):
@@ -108,6 +127,13 @@ def test_bad_sql_is_explained_to_the_model(monkeypatch):
 def test_admitting_ignorance_counts_as_a_handoff(monkeypatch):
     script(monkeypatch, {"action": "answer", "reply": "I do not have information about parking."})
     assert say("parking?", "f")["handoff"] is True
+    assert agent.admits_ignorance("For order 88 I don't have details.", "where is order 88")
+    assert not agent.admits_ignorance("The fee is Rs 900. I don't have details on parking, so a team member can confirm.", "fee? parking?")
+
+
+def test_health_reports_whether_a_key_is_set(monkeypatch):
+    monkeypatch.setattr(config, "LLM_API_KEY", "")
+    assert client.get("/health").json()["key_set"] is False
 
 
 def test_model_failure_hands_off(monkeypatch):

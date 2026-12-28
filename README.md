@@ -4,13 +4,13 @@ A chat API that answers customer questions from a PostgreSQL database it has nev
 
 ## How it works
 
-1. **Explore** (`bot/explore.py`). `/connect` reads the catalogue, profiles every column, and finds relationships. Undeclared links need a matching name or code, and matching values. Small tables, such as policies, are read whole.
+1. **Explore** (`bot/explore.py`). `/connect` reads the catalogue, profiles every column, and finds relationships. Small tables, such as policies, are read whole.
 2. **Match** (`bot/explore.py`). Misspelt words are compared with real stored values, so "dermatolgist" finds `Dermatology`. The reply must name a rough match.
 3. **Look up** (`bot/agent.py`). The model writes SQL, sees the results or the error, and tries again if needed. Totals, counts and dates are worked out in SQL.
-4. **Check** (`bot/grounding.py`). Plain code checks every number, date and name in the draft against the row it came from. The model then reviews the draft. Neither step is ever skipped.
-5. **Reply or hand off**. Errors, timeouts and unchecked answers go to a human, never to a guess.
+4. **Check** (`bot/grounding.py`). Plain code checks every number, date and name in the draft against the row it came from. The model then reviews it, or only doubtful drafts when free requests run low.
+5. **Reply or hand off**. Errors, timeouts and drafts that fail the check go to a human.
 
-Several models back each other up (`bot/llm.py`): when one is slow or over its limit, the next is asked, within 26 seconds in all.
+Several models back each other up (`bot/llm.py`): when one is slow or out of free requests, the next is asked, within 26 seconds in all.
 
 SQL must parse as one SELECT and runs in a read-only session with a timeout (`bot/database.py`). Conversations and schemas stay in memory. Nothing from a connected database is logged or saved.
 

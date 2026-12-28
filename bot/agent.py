@@ -1,7 +1,7 @@
 """Answers one customer message: look things up, draft, check, reply.
 
-    customer message -> [ model step -> lookups ]* -> draft -> check in code -> review by the model -> reply
-                                                          any failure, timeout or skipped check -> human
+    customer message -> [ model step -> lookups ]* -> draft -> check in code -> review by the model, if there is room or doubt -> reply
+                                         no draft that passed the code check in time -> human
 """
 import datetime
 import logging
@@ -19,7 +19,7 @@ from . import config, prompts
 from .database import Database, Result, UnsafeQuery
 from .explore import Schema, get_schema, words
 from .grounding import Evidence, problems, words_in
-from .llm import ModelError, ask
+from .llm import ModelError, ask, has_room
 
 log = logging.getLogger("bot")
 # Everyday English and Hinglish words that are never worth comparing with stored names.
@@ -45,6 +45,7 @@ class Turn:
     queries: list[str] = field(default_factory=list)
     results: list[Result] = field(default_factory=list)
     guesses: dict[str, str] = field(default_factory=dict)   # {word as typed: stored value it resembles}
+    doubtful: bool = False        # something went wrong on the way, so the draft must be reviewed
 
 
 @dataclass
@@ -79,32 +80,49 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
     system = prompts.SYSTEM.format(schema=schema.text)
     messages = [{"role": "user", "content": opening(schema, session, turn)}]
     reviewed = False   # whether the model has re-checked the current draft
+    checked = None     # a draft that passed the check in code and waits only for its review
 
     for steps_left in reversed(range(config.MAX_STEPS)):
         remaining = deadline - time.monotonic()
         if remaining < 2:
             break
-        step = ask(system, messages, timeout=remaining)
+        try:
+            step = ask(system, messages, timeout=remaining)
+        except ModelError:
+            if checked:
+                return checked
+            raise
+        checked = None   # the review has spoken
         messages.append({"role": "assistant", "content": as_text(step)})
         turn.question = step["question"] or turn.question
 
         if step["action"] == "lookup":
             feedback, reviewed = look_up(db, schema, step, turn, deadline), False
-        elif step["action"] == "handoff" or NOT_KNOWN.search(step["reply"]):
+        elif step["action"] == "handoff" or admits_ignorance(step["reply"], turn.message):
             return handoff(step["reply"])
         elif wrong := faults(step["reply"], schema, session, turn):
             feedback, reviewed = prompts.NOT_SUPPORTED.format(problems="\n".join(f"- {fault}" for fault in wrong)), False
-        elif not reviewed:
-            feedback, reviewed = prompts.REVIEW, True
-        else:
-            return Reply(plain_text(step["reply"]), False)   # the only way out with an answer: both checks passed
+            turn.doubtful = True
+        else:   # the only way to an answer: the check in code passed
+            checked = Reply(plain_text(step["reply"]), False)
+            if reviewed or not (turn.doubtful or turn.guesses or has_room()):
+                return checked
+            feedback, reviewed = prompts.REVIEW, True   # costs a request, so when those run low only doubtful drafts get one
 
         if steps_left <= 2 or deadline - time.monotonic() < 9:
             feedback += prompts.LAST_STEP   # leaves room for a draft and its review
         messages.append({"role": "user", "content": feedback})
 
+    if checked:
+        return checked
     log.warning("handing off: no checked answer in time")
     return handoff()
+
+
+def admits_ignorance(reply: str, message: str) -> bool:
+    """True for "I don't have details on that", unless an answer with a figure of its own comes first."""
+    admission = NOT_KNOWN.search(reply)
+    return bool(admission) and not set(re.findall(r"\d+", reply[:admission.start()])) - set(re.findall(r"\d+", message))
 
 
 def faults(reply: str, schema: Schema, session: Session, turn: Turn) -> list[str]:
@@ -178,17 +196,20 @@ def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: floa
     pool.shutdown(wait=False)
     wait(running, timeout=max(0, deadline - time.monotonic() - 3))
     for query, future in zip(queries, running):
+        clean = False
         try:
             found = future.result(timeout=0)
             result = found.as_text() if found.rows else prompts.NO_ROWS
             turn.queries.append(query)
             turn.results.append(found)
+            clean = bool(found.rows) and not found.truncated
         except UnsafeQuery as error:
             result = f"REFUSED: {error}"
         except (TimeoutError, psycopg_pool.PoolTimeout):
             result = "ERROR: the query took too long. Try a simpler one."
         except psycopg.Error as error:
             result = f"ERROR: {error.diag.message_primary or type(error).__name__}. {error.diag.message_hint or ''}"
+        turn.doubtful |= not clean
         parts.append(f"{query}\n{result}")
     return "\n\n".join(parts) or "Nothing was looked up. Give a query, a search phrase, an answer or a handoff."
 

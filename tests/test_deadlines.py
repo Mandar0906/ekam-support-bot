@@ -1,5 +1,9 @@
 """Replies are due within 30 seconds, whatever the model or the database does. No server is needed."""
+import os
+import subprocess
+import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +28,7 @@ def model(monkeypatch):
         for setting, value in {"MODELS": models, "HEDGE_AFTER": hedge, "RETRY_PAUSE": 0.2}.items():
             monkeypatch.setattr(config, setting, value)
         monkeypatch.setattr(llm, "_resting_until", {})
+        monkeypatch.setattr(llm, "_sent", {})
         return asked
     return install
 
@@ -73,6 +78,60 @@ def test_one_unusable_answer_is_retried_without_a_backup(model):
     outcomes = ["not json", FORM]
     model(lambda name: outcomes.pop(0), models=["only"])
     assert llm.ask("", [], timeout=5)["reply"] == "Hi"
+
+
+def test_a_model_is_never_asked_beyond_its_limit_per_minute(model, monkeypatch):
+    asked = model(lambda name: FORM)
+    monkeypatch.setattr(config, "REQUESTS_PER_MINUTE", {"main": 2, "backup": 1})
+    for _ in range(3):
+        llm.ask("", [], timeout=2)
+    with pytest.raises(llm.ModelError, match="no free requests left"):
+        llm.ask("", [], timeout=1)
+    assert asked == ["main", "main", "backup"]
+    monkeypatch.setitem(llm._sent, "main", [time.monotonic() - 61] * 2)   # a minute later
+    assert llm.ask("", [], timeout=2)["reply"] == "Hi"
+
+
+def test_there_is_room_until_half_the_requests_are_used(model, monkeypatch):
+    model(lambda name: FORM)
+    monkeypatch.setattr(config, "REQUESTS_PER_MINUTE", {"main": 4, "backup": 4})
+    for expected in (True, True, True, True, False):
+        assert llm.has_room() is expected
+        llm.ask("", [], timeout=2)
+    monkeypatch.setattr(llm, "_sent", {"main": [time.monotonic()] * 2})
+    assert llm.has_room()
+    llm._rest("backup", 60)   # its unused requests no longer count
+    assert not llm.has_room()
+
+
+def test_cohere_is_asked_in_its_own_way(monkeypatch):
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, **options):
+            sent.update(options)
+            self.chat = self.completions = self
+
+        def with_options(self, **_):
+            return self
+
+        def create(self, **request):
+            sent.update(request)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=FORM))])
+
+    monkeypatch.setattr(llm.openai, "OpenAI", FakeClient)
+    monkeypatch.setattr(llm, "_clients", {})
+    monkeypatch.setenv("COHERE_API_KEY", "test")
+    llm._ask_once(f"cohere:{config.COHERE_MODEL}", "", [], 5, llm.STEP)
+    assert sent["base_url"] == config.BASE_URLS["cohere"] and sent["api_key"] == "test" and sent["model"] == config.COHERE_MODEL
+    assert sent["reasoning_effort"] == "none" and sent["response_format"]["type"] == "json_object"
+
+
+@pytest.mark.parametrize("key, last", [("", "gemini-3-flash-preview"), ("test", f"cohere:{config.COHERE_MODEL}")])
+def test_cohere_joins_last_and_only_with_a_key(key, last):
+    settings = {"PATH": os.environ["PATH"], "GEMINI_API_KEY": "test", "COHERE_API_KEY": key}
+    command = [sys.executable, "-c", "from bot import config; print(config.MODELS[-1])"]
+    assert subprocess.run(command, env=settings, capture_output=True, text=True, check=True).stdout.strip() == last
 
 
 def test_slow_query_does_not_hold_up_the_others():
