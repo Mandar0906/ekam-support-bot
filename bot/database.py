@@ -3,10 +3,9 @@
 Three independent layers stop a bad query: the SQL is parsed and must be a single SELECT,
 the session is read-only, and every statement has a timeout.
 """
-import datetime
 import decimal
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import sqlglot
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
@@ -20,6 +19,7 @@ from . import config
 ALLOWED_PARAMS = {"host", "port", "user", "password", "dbname", "sslmode", "channel_binding"}
 BLOCKED_FUNCTION_PREFIXES = ("pg_", "lo_", "dblink", "set_config", "current_setting", "query_to_xml",
                              "table_to_xml", "schema_to_xml", "database_to_xml", "cursor_to_xml", "xpath_table")
+NUMBER_TYPES = {20, 21, 23, 700, 701, 1700}   # PostgreSQL's ids for whole, floating point and decimal numbers
 BLOCKED_SCHEMAS = ("pg_catalog", "information_schema", "pg_toast")
 
 
@@ -32,13 +32,15 @@ class Result:
     columns: list[str]
     rows: list[tuple]
     truncated: bool = False
+    typed_in: set[str] = field(default_factory=set)   # columns whose value the query wrote itself, as in SELECT 500 AS price
 
     def as_text(self) -> str:
         if not self.rows:
             return "(no rows)"
         lines = [" | ".join(self.columns)]
         lines += [" | ".join(format_value(v) for v in row) for row in self.rows]
-        lines.append(f"({len(self.rows)} rows{', MORE EXIST - result cut off' if self.truncated else ''})")
+        if self.truncated:
+            lines.append("(MORE ROWS EXIST. Do not count, total or compare these: use COUNT, SUM or ORDER BY in SQL)")
         return "\n".join(lines)
 
 
@@ -48,10 +50,7 @@ def format_value(value) -> str:
     if isinstance(value, decimal.Decimal):
         text = format(value, "f")
         return text.rstrip("0").rstrip(".") if "." in text else text
-    if isinstance(value, datetime.datetime):
-        return value.isoformat(sep=" ", timespec="minutes")
-    text = str(value).replace("\n", " ")
-    return text if len(text) <= 1500 else text[:1500] + "..."
+    return str(value).replace("\n", " ")
 
 
 def check_select(sql: str) -> str:
@@ -75,6 +74,16 @@ def check_select(sql: str) -> str:
     return sql.strip().rstrip(";")
 
 
+def typed_in_columns(sql: str) -> set[str]:
+    """Names of columns made only of values written in the query. They must not count as evidence."""
+    names = set()
+    for select in sqlglot.parse_one(sql, dialect="postgres").find_all(exp.Select):
+        for item in select.expressions:
+            if item.find(exp.Literal) and not item.find(exp.Column, exp.Star, exp.CurrentDate, exp.CurrentTimestamp, exp.Subquery):
+                names.add(item.alias or "?column?")
+    return names
+
+
 class Database:
     """One customer database. Use `connect(url)` to get a shared instance."""
 
@@ -92,19 +101,41 @@ class Database:
     def _configure(connection):
         connection.read_only = True
         connection.execute(f"SET SESSION statement_timeout = {config.STATEMENT_TIMEOUT_MS}")
+        connection.execute("SET SESSION datestyle = 'ISO'")
+        connection.execute(f"SET SESSION timezone = '{config.TIMEZONE}'")   # so CURRENT_DATE is the customer's today
         connection.commit()
 
-    def fetch(self, sql, params=None, limit: int | None = None) -> Result:
-        """Run trusted SQL written by this program."""
+    def fetch(self, sql) -> Result:
+        """Run SQL written by this program, which limits its own results."""
         with self.pool.connection() as connection:
-            cursor = connection.execute(sql, params)
-            rows = cursor.fetchmany(limit + 1) if limit else cursor.fetchall()
-            columns = [c.name for c in cursor.description]
-        return Result(columns, rows[:limit] if limit else rows, bool(limit) and len(rows) > limit)
+            cursor = connection.execute(sql)
+            return Result([c.name for c in cursor.description], cursor.fetchall())
+
+    def fetch_capped(self, query: str, max_rows: int) -> Result:
+        """Run any SELECT, with the database itself cutting off extra rows and long cells before they are sent to us.
+
+        Numbers stay numbers. Everything else arrives as text, so an unusual type cannot fail to load.
+        """
+        with self.pool.connection() as connection:
+            columns = connection.execute(f"SELECT * FROM ({query}\n) AS q LIMIT 0").description
+            names = [f"c{i}" for i in range(len(columns))]   # the query may repeat a column name
+            cells = [name if column.type_code in NUMBER_TYPES else f"left({name}::text, {config.MAX_CELL_CHARS})"
+                     for name, column in zip(names, columns)]
+            rows = connection.execute(f"SELECT {', '.join(cells)} FROM ({query}\n) AS q({', '.join(names)}) "
+                                      f"LIMIT {max_rows + 1}").fetchall()
+        kept, size = [], 0
+        for row in rows[:max_rows]:
+            size += sum(len(str(value)) for value in row)
+            if kept and size > config.MAX_RESULT_CHARS:
+                break
+            kept.append(row)
+        return Result([c.name for c in columns], kept, len(rows) > len(kept))
 
     def run_model_query(self, sql: str) -> Result:
         """Run SQL written by the model, after checking it."""
-        return self.fetch(check_select(sql), limit=config.MAX_ROWS)
+        result = self.fetch_capped(check_select(sql), config.MAX_ROWS)
+        result.typed_in = typed_in_columns(sql)
+        return result
 
 
 def normalise_url(url: str) -> str:

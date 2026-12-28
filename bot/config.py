@@ -19,16 +19,19 @@ COOL_OFF = 20                                              # seconds a failing m
 DAY_LIMIT_COOL_OFF = 600                                   # the same, once its free requests for the day are used up
 
 # --- Answering -------------------------------------------------------------
-MAX_STEPS = int(os.getenv("MAX_STEPS", "6"))              # model turns per customer message
+MAX_STEPS = int(os.getenv("MAX_STEPS", "8"))              # model turns per customer message
 TIME_LIMIT = float(os.getenv("TIME_LIMIT_SECONDS", "26"))  # replies are due within 30 seconds
-REVIEW = os.getenv("REVIEW", "1") == "1"                  # the model re-checks its draft before it is sent
 HISTORY_TURNS = 6                                          # earlier turns shown to the model
 
 # --- Database --------------------------------------------------------------
-MAX_ROWS = 50                 # rows of a query result shown to the model
+MAX_ROWS = 50                 # a query result is cut off here, inside the database
+MAX_CELL_CHARS = 1500         # and so is each cell
+MAX_RESULT_CHARS = 15_000     # and what is left of the whole result
+TIMEZONE = "Asia/Kolkata"
 STATEMENT_TIMEOUT_MS = 8000
 DB_CONNECTIONS = 5            # per customer database
 SCHEMA_TTL = 15 * 60          # seconds before a database is explored again
+EXPLORE_SECONDS = 40          # /connect must return within 60
 PROFILE_ROWS = 20_000         # rows per table read when profiling columns
 
 # --- API -------------------------------------------------------------------

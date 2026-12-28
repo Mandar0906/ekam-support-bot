@@ -16,11 +16,8 @@ from psycopg import sql
 from rapidfuzz import fuzz, process, utils
 
 from . import config
-from .database import Database, format_value
+from .database import Database, Result, format_value
 
-NUMERIC = ("smallint", "integer", "bigint", "numeric", "real", "double precision", "money")
-TEMPORAL = ("date", "timestamp", "time")
-TEXTUAL = ("text", "character", "USER-DEFINED", "citext")
 ID_WORDS = {"id", "code", "no", "num", "number", "key", "ref", "sku", "uuid"}
 
 SMALL_TABLE_ROWS = 15       # tables this small are shown to the model in full
@@ -32,6 +29,7 @@ INDEXED_VALUES = 3000       # values per text column kept for typo matching
 class Column:
     name: str
     type: str
+    category: str = ""        # PostgreSQL's own grouping: S text, E enum, N number, D date or time, B boolean, A array
     comment: str = ""
     distinct: int = 0
     nulls: int = 0
@@ -44,7 +42,7 @@ class Column:
 
     @property
     def is_text(self) -> bool:
-        return self.type.startswith(TEXTUAL)
+        return self.category in ("S", "E")
 
 
 @dataclass
@@ -54,7 +52,7 @@ class Table:
     comment: str = ""
     rows: int | None = None   # None when the table was too slow to count
     columns: dict[str, Column] = field(default_factory=dict)
-    sample: str = ""
+    sample: Result | None = None   # every row of a small table, or two examples
 
     @property
     def ref(self) -> sql.Composable:
@@ -81,23 +79,32 @@ class Schema:
     links: list[Link]
     index: list[tuple[str, str]]   # (value, "table.column")
     text: str = ""
-    full_rows: str = ""            # contents of the tables that are small enough to show whole
+    full_tables: list[Result] = field(default_factory=list)   # the tables that are small enough to show whole
     explored_at: float = 0
 
     def __post_init__(self):
         self._plain = [utils.default_process(value) for value, _ in self.index]   # lower case, no punctuation
+        # Words that may appear in a reply without a lookup: table and column names, and values listed in full.
+        self.words = {word for table in self.tables.values() for name in (table.name, *table.columns) for word in words(name)}
+        self.words |= {word for table in self.tables.values() for column in table.columns.values() if column.lists_all_values
+                       for value in column.values for word in re.findall(r"[^\W\d_]+", value.lower())}
 
-    def find_similar(self, phrase: str, limit: int = 8) -> list[str]:
-        """Real database values that look like the phrase, best first. Forgives typos."""
+    def matches(self, phrase: str, limit: int = 8) -> list[tuple[str, str, float]]:
+        """(stored value, its column, score out of 100) for values that look like the phrase, best first. Forgives typos."""
         phrase, scores = utils.default_process(phrase), {}
         for scorer, weight in SCORERS:   # rapidfuzz compares the whole list in compiled code, which keeps this fast
             for value, score, i in process.extract(phrase, self._plain, scorer=scorer, score_cutoff=72 / weight, limit=None):
                 part_of_a_name = min(len(phrase), len(value)) >= 4 and (scorer is not fuzz.partial_ratio or len(phrase) <= len(value))
                 if scorer is fuzz.ratio or part_of_a_name:
                     scores[i] = max(scores.get(i, 0), score * weight)
-        hits = sorted(scores, key=lambda i: (-scores[i], i))[:limit * 3]
-        found = dict.fromkeys(f"{self.index[i][1]} = '{self.index[i][0]}'" for i in hits)
-        return list(found)[:limit]
+        best = dict.fromkeys(self.index[i] for i in sorted(scores, key=lambda i: (-scores[i], i)))
+        by_entry = {}
+        for i, score in scores.items():
+            by_entry[self.index[i]] = max(by_entry.get(self.index[i], 0), score)
+        return [(value, column, by_entry[value, column]) for value, column in list(best)[:limit]]
+
+    def find_similar(self, phrase: str, limit: int = 8) -> list[str]:
+        return [f"{column} = '{value}'" for value, column, _ in self.matches(phrase, limit)]
 
 
 # The whole phrase, or for slightly less: the same words in another order, or a part of a longer value.
@@ -113,13 +120,14 @@ def quote(name: str) -> str:
 
 CATALOGUE = """
 SELECT n.nspname, c.relname, obj_description(c.oid), a.attname,
-       format_type(a.atttypid, a.atttypmod), col_description(c.oid, a.attnum)
+       format_type(a.atttypid, a.atttypmod), y.typcategory::text, col_description(c.oid, a.attnum)
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+JOIN pg_type y ON y.oid = a.atttypid
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'
-  AND has_table_privilege(c.oid, 'SELECT')
+  AND has_schema_privilege(n.oid, 'USAGE') AND has_column_privilege(c.oid, a.attnum, 'SELECT')
   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')
 ORDER BY n.nspname, c.relname, a.attnum
 """
@@ -138,9 +146,9 @@ WHERE k.contype = 'f'
 
 def read_tables(db: Database) -> dict[str, Table]:
     tables: dict[str, Table] = {}
-    for schema, name, comment, column, type_, column_comment in db.fetch(CATALOGUE).rows:
+    for schema, name, comment, column, type_, category, column_comment in db.fetch(CATALOGUE).rows:
         table = tables.setdefault(f"{schema}.{name}", Table(schema, name, comment or ""))
-        table.columns[column] = Column(column, type_, column_comment or "")
+        table.columns[column] = Column(column, type_, category, column_comment or "")
     return tables
 
 
@@ -150,31 +158,46 @@ def profile(db: Database, table: Table) -> None:
     table.rows = db.fetch(sql.SQL("SELECT count(*) FROM {}").format(table.ref)).rows[0][0]
     if not table.rows:
         return
-    columns = list(table.columns.values())
+    try:
+        profile_columns(db, table, list(table.columns.values()))
+    except (psycopg.errors.QueryCanceled, psycopg_pool.PoolTimeout):
+        raise   # too slow, and asking column by column would be slower still
+    except psycopg.Error:
+        # One column cannot be read (a view may divide by zero in it). Find it, and carry on with the others.
+        for column in list(table.columns.values()):
+            if not try_to(profile_columns, db, table, [column]):
+                del table.columns[column.name]
+    for column in table.columns.values():
+        if column.category in ("S", "E", "B", "A"):
+            try_to(read_values, db, table, column)
+
+    names = sql.SQL(", ").join(map(sql.Identifier, table.columns))
+    limit = SMALL_TABLE_ROWS if table.rows <= SMALL_TABLE_ROWS else 2
+    with db.pool.connection() as connection:
+        query = sql.SQL("SELECT {} FROM {} LIMIT {}").format(names, table.ref, sql.Literal(limit)).as_string(connection)
+    table.sample = db.fetch_capped(query, limit)
+
+
+def profile_columns(db: Database, table: Table, columns: list[Column]) -> bool:
     parts = []
     for column in columns:
         name = sql.Identifier(column.name)
-        comparable = column.type.startswith(NUMERIC + TEMPORAL)
+        comparable = column.category in ("N", "D")
         parts.append(sql.SQL("count(DISTINCT {0}::text), count(*) FILTER (WHERE {0} IS NULL), {1}, {2}").format(
             name, *(sql.SQL(f + "({})::text").format(name) if comparable else sql.SQL("NULL") for f in ("min", "max"))))
-    source = sql.SQL("(SELECT * FROM {} LIMIT {}) AS t").format(table.ref, sql.Literal(config.PROFILE_ROWS))
+    source = sql.SQL("(SELECT {} FROM {} LIMIT {}) AS t").format(
+        sql.SQL(", ").join(sql.Identifier(c.name) for c in columns), table.ref, sql.Literal(config.PROFILE_ROWS))
     row = db.fetch(sql.SQL("SELECT {} FROM {}").format(sql.SQL(", ").join(parts), source)).rows[0]
     seen = min(table.rows, config.PROFILE_ROWS)
     for i, column in enumerate(columns):
         column.distinct, column.nulls, column.low, column.high = row[i * 4:i * 4 + 4]
         column.is_key = column.distinct == seen and column.nulls == 0
         column.lists_all_values = column.distinct <= LISTED_VALUES
-        if column.is_text or column.type == "boolean" or column.type.endswith("[]"):
-            read_values(db, table, column)
-
-    limit = SMALL_TABLE_ROWS if table.rows <= SMALL_TABLE_ROWS else 2
-    table.sample = "\n".join(
-        " | ".join(format_value(v)[:300] for v in r)
-        for r in db.fetch(sql.SQL("SELECT * FROM {} LIMIT {}").format(table.ref, sql.Literal(limit))).rows)
+    return True
 
 
 def read_values(db: Database, table: Table, column: Column) -> None:
-    query = sql.SQL("SELECT {0}::text FROM {1} WHERE {0} IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT {2}")
+    query = sql.SQL("SELECT left({0}::text, 200) FROM {1} WHERE {0} IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT {2}")
     rows = db.fetch(query.format(sql.Identifier(column.name), table.ref, sql.Literal(INDEXED_VALUES))).rows
     column.values = [r[0] for r in rows]
     if column.is_text:
@@ -240,7 +263,8 @@ def type_family(column: Column) -> str:
 
 
 def find_links(db: Database, tables: dict[str, Table]) -> list[Link]:
-    links = [Link(f"{r[0]}.{r[1]}", r[2], f"{r[3]}.{r[4]}", r[5], True) for r in db.fetch(FOREIGN_KEYS).rows]
+    declared = try_to(db.fetch, FOREIGN_KEYS)
+    links = [Link(f"{r[0]}.{r[1]}", r[2], f"{r[3]}.{r[4]}", r[5], True) for r in (declared.rows if declared else [])]
     linked = {(link.table, link.column) for link in links}
     undeclared = [(name, column) for name, table in tables.items() for column in table.columns.values()
                   if (name, column.name) not in linked and column.distinct
@@ -284,6 +308,10 @@ def values_exist(db, table, column, target_table, target) -> bool:
 
 # --- Step 4: write it all down for the model --------------------------------
 
+def is_whole(table: Table) -> bool:
+    return bool(table.sample) and (table.rows or 0) <= SMALL_TABLE_ROWS and not table.sample.truncated
+
+
 def describe(tables: dict[str, Table], links: list[Link]) -> str:
     blocks = []
     for name, table in tables.items():
@@ -300,7 +328,7 @@ def describe(tables: dict[str, Table], links: list[Link]) -> str:
                 facts.append(column.hint)
             if column.comment:
                 facts.append(column.comment)
-            if column.values and (table.rows is None or table.rows > SMALL_TABLE_ROWS):
+            if column.values and not is_whole(table):
                 shown = column.values if column.lists_all_values else column.values[:4]
                 quoted = ", ".join(repr(v[:60]) for v in shown)
                 facts.append(("all values: " if column.lists_all_values else "examples: ") + quoted)
@@ -308,10 +336,10 @@ def describe(tables: dict[str, Table], links: list[Link]) -> str:
                 if (link.table, link.column) == (name, column.name):
                     facts.append(f"-> {tables[link.to_table].label}.{quote(link.to_column)}")
             lines.append(f"  {quote(column.name)}: " + "; ".join(facts))
-        if table.sample:
-            heading = "ALL ROWS" if (table.rows or 0) <= SMALL_TABLE_ROWS else "example rows only"
-            lines.append(f"  {heading} ({' | '.join(table.columns)}):")
-            lines += ["    " + row for row in table.sample.split("\n")]
+        if table.sample and table.sample.rows:
+            whole = is_whole(table)
+            lines.append(f"  {'ALL ROWS' if whole else 'example rows only'} ({' | '.join(table.columns)}):")
+            lines += ["    " + " | ".join(format_value(v)[:None if whole else 100] for v in row) for row in table.sample.rows]
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
@@ -323,23 +351,44 @@ def in_parallel(work, items) -> list:
 
 
 def try_to(work, *args):
-    """One huge or locked table must not make the whole database unusable. Its columns are still described."""
+    """Do one part of the exploration, or give None if it fails: a broken view must not make the database unusable.
+
+    Losing the connection is different. That is raised, so that nobody answers from half a description.
+    """
     try:
         return work(*args)
-    except psycopg.errors.QueryCanceled:   # hit the statement timeout
+    except psycopg.Error as error:
+        if not error.sqlstate:
+            raise
         return None
 
 
 def explore(db: Database) -> Schema:
     tables = read_tables(db)
-    in_parallel(lambda table: try_to(profile, db, table), tables.values())
-    links = [link for link in find_links(db, tables) if link.table in tables and link.to_table in tables]
+    give_up = time.monotonic() + config.EXPLORE_SECONDS
+
+    def look_at(name: str) -> None:
+        if time.monotonic() > give_up:
+            return   # /connect has 60 seconds, so the remaining tables are described from the catalogue alone
+        try:
+            profile(db, tables[name])
+        except psycopg.errors.QueryCanceled:
+            pass   # too big to count in time, but it can still be queried
+        except psycopg.Error as error:
+            if not error.sqlstate:
+                raise
+            del tables[name]   # it cannot be read at all
+
+    in_parallel(look_at, list(tables))
+    links = []
+    if time.monotonic() < give_up:
+        links = [link for link in find_links(db, tables) if link.table in tables and link.to_table in tables]
     index = [(value, f"{table.label}.{quote(column.name)}")
              for table in tables.values() for column in table.columns.values()
              if column.is_text and not column.hint
              for value in column.values if 1 < len(value) <= 80]
-    full_rows = "\n".join(t.sample for t in tables.values() if (t.rows or 0) <= SMALL_TABLE_ROWS)
-    return Schema(tables, links, index, describe(tables, links), full_rows, time.time())
+    full_tables = [table.sample for table in tables.values() if is_whole(table)]
+    return Schema(tables, links, index, describe(tables, links), full_tables, time.time())
 
 
 _schemas: dict[Database, Schema] = {}
