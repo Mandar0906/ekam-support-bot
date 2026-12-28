@@ -23,6 +23,9 @@ log = logging.getLogger("bot")
 FILLER = set("""a an and are at be by can do does for from have hai how i in is it ka ke ki kya ko me mein much my of on
 or please show tell the there this to u want what when where which who will with you your""".split())
 
+# A reply that admits this is a hand-off, even when the model filed it as an answer.
+NOT_KNOWN = re.compile(r"\b(?:do not|don't|don’t) have (?:any |the |that |this )?(?:information|details)\b", re.I)
+
 
 @dataclass
 class Turn:
@@ -74,7 +77,7 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
 
         if step["action"] == "lookup":
             feedback = look_up(db, schema, step, turn, deadline)
-        elif step["action"] == "handoff":
+        elif step["action"] == "handoff" or NOT_KNOWN.search(step["reply"]):
             return handoff(step["reply"])
         else:
             figures = unsupported(step["reply"], evidence(schema, session, turn))

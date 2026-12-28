@@ -72,6 +72,11 @@ def test_bad_sql_is_explained_to_the_model(monkeypatch):
     assert "ERROR" in shown[1] and "REFUSED" in shown[1]
 
 
+def test_admitting_ignorance_counts_as_a_handoff(monkeypatch):
+    script(monkeypatch, {"action": "answer", "reply": "I do not have information about parking."})
+    assert say("parking?", "f")["handoff"] is True
+
+
 def test_model_failure_hands_off(monkeypatch):
     script(monkeypatch, ModelError("down"))
     assert say("x", "e")["handoff"] is True

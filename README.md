@@ -26,4 +26,4 @@ uvicorn bot.api:app --env-file .env
 
 ## Test it
 
-`pytest` checks the code. `evals/run.py` scores the bot on three invented businesses and the practice data; see [evals](evals/README.md).
+`pytest` checks the code. `evals/run.py` scores the bot on four invented businesses and the practice data; see [evals](evals/README.md).
