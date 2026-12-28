@@ -95,12 +95,12 @@ class Database:
         # Neon and similar hosts route by an "endpoint=..." option; keep that one, drop the rest.
         params.update({"options": o for o in (given.get("options") or "").split() if o.startswith("endpoint=")})
         self.pool = ConnectionPool(make_conninfo(**params, connect_timeout=10), min_size=0, max_size=config.DB_CONNECTIONS,
-                                   max_idle=60, timeout=15, configure=self._configure, open=True,
-                                   kwargs={"prepare_threshold": None})   # pooled hosts can mix up prepared statements
+                                   max_idle=60, timeout=15, configure=self._configure, open=True)
 
     @staticmethod
     def _configure(connection):
         connection.read_only = True
+        connection.prepare_threshold = None   # hosts that share connections can lose prepared statements
         connection.execute(f"SET SESSION statement_timeout = {config.STATEMENT_TIMEOUT_MS}")
         connection.execute("SET SESSION datestyle = 'ISO'")
         connection.execute(f"SET SESSION timezone = '{config.TIMEZONE}'")   # so CURRENT_DATE is the customer's today

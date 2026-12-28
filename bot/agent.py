@@ -19,7 +19,7 @@ from . import config, prompts
 from .database import Database, Result, UnsafeQuery
 from .explore import Schema, get_schema, words
 from .grounding import Evidence, problems, words_in
-from .llm import ModelError, ask, has_room
+from .llm import ModelError, ask, can_afford_extra
 
 log = logging.getLogger("bot")
 # Everyday English and Hinglish words that are never worth comparing with stored names.
@@ -45,7 +45,7 @@ class Turn:
     queries: list[str] = field(default_factory=list)
     results: list[Result] = field(default_factory=list)
     guesses: dict[str, str] = field(default_factory=dict)   # {word as typed: stored value it resembles}
-    doubtful: bool = False        # something went wrong on the way, so the draft must be reviewed
+    needs_review: bool = False    # a query found nothing or failed, or a draft was wrong, so do not skip the review
 
 
 @dataclass
@@ -79,8 +79,8 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
     schema = get_schema(db)
     system = prompts.SYSTEM.format(schema=schema.text)
     messages = [{"role": "user", "content": opening(schema, session, turn)}]
-    reviewed = False   # whether the model has re-checked the current draft
-    checked = None     # a draft that passed the check in code and waits only for its review
+    ready = handoff()   # what to send if we have to stop now: a person, or the latest draft that passed the check in code
+    reviewed = False    # whether the model has re-checked the current draft
 
     for steps_left in reversed(range(config.MAX_STEPS)):
         remaining = deadline - time.monotonic()
@@ -88,11 +88,10 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             break
         try:
             step = ask(system, messages, timeout=remaining)
-        except ModelError:
-            if checked:
-                return checked
-            raise
-        checked = None   # the review has spoken
+        except ModelError as error:
+            log.warning("stopping early: %s", error)
+            break
+        ready = handoff()   # the model has moved on, so an earlier draft no longer stands
         messages.append({"role": "assistant", "content": as_text(step)})
         turn.question = step["question"] or turn.question
 
@@ -102,21 +101,17 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             return handoff(step["reply"])
         elif wrong := faults(step["reply"], schema, session, turn):
             feedback, reviewed = prompts.NOT_SUPPORTED.format(problems="\n".join(f"- {fault}" for fault in wrong)), False
-            turn.doubtful = True
-        else:   # the only way to an answer: the check in code passed
-            checked = Reply(plain_text(step["reply"]), False)
-            if reviewed or not (turn.doubtful or turn.guesses or has_room()):
-                return checked
-            feedback, reviewed = prompts.REVIEW, True   # costs a request, so when those run low only doubtful drafts get one
+            turn.needs_review = True
+        else:
+            ready = Reply(plain_text(step["reply"]), False)
+            if reviewed or not (turn.needs_review or turn.guesses or can_afford_extra()):
+                break
+            feedback, reviewed = prompts.REVIEW, True
 
         if steps_left <= 2 or deadline - time.monotonic() < 9:
             feedback += prompts.LAST_STEP   # leaves room for a draft and its review
         messages.append({"role": "user", "content": feedback})
-
-    if checked:
-        return checked
-    log.warning("handing off: no checked answer in time")
-    return handoff()
+    return ready
 
 
 def admits_ignorance(reply: str, message: str) -> bool:
@@ -209,7 +204,7 @@ def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: floa
             result = "ERROR: the query took too long. Try a simpler one."
         except psycopg.Error as error:
             result = f"ERROR: {error.diag.message_primary or type(error).__name__}. {error.diag.message_hint or ''}"
-        turn.doubtful |= not clean
+        turn.needs_review |= not clean
         parts.append(f"{query}\n{result}")
     return "\n\n".join(parts) or "Nothing was looked up. Give a query, a search phrase, an answer or a handoff."
 

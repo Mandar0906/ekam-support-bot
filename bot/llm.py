@@ -3,10 +3,12 @@
 The model never calls tools directly. It fills in a small JSON form (STEP) and agent.py acts on it,
 which keeps the loop identical for every provider.
 """
+import functools
 import json
 import os
 import threading
 import time
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import anthropic
@@ -36,128 +38,131 @@ class ModelError(RuntimeError):
 
 
 def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) -> dict:
-    """Ask for a filled-in form, within `timeout` seconds in total.
+    """Ask for a filled-in form, within `timeout` seconds in total. The first usable form wins.
 
-    Models are tried in the order of config.MODELS, skipping any with no requests left this minute. When one fails,
-    or says nothing for HEDGE_AFTER seconds, the next is asked as well and the first usable form wins. A model that
-    let us down goes to the back of the queue for a while. When nobody can be asked, wait RETRY_PAUSE and look again.
+    One model is asked at a time. If it fails, or is silent for HEDGE_AFTER seconds, the next one is asked as well.
+    `not_before` says when each model may be asked again for this same form.
     """
     deadline = time.monotonic() + timeout
-    running, failed, error = {}, set(), "no free requests left"
+    calls, not_before, problem = {}, {}, "no free requests left"
     pool = ThreadPoolExecutor(20)   # calls that lose the race finish unseen; each has its own timeout
     try:
         while (remaining := deadline - time.monotonic()) > 0.5:
-            candidates = [m for m in _in_order() if m not in failed and m not in running.values()]
-            model = next((m for m in candidates if _take_request(m)), None)
+            allowed = [model for model in by_preference() if not_before.get(model, 0) <= time.monotonic()]
+            model = next((model for model in allowed if traffic(model).take()), None)
             if model:
-                running[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
-            else:
-                failed.clear()   # after the pause, those that failed may be asked again
-            pause = min(remaining, config.HEDGE_AFTER if model else config.RETRY_PAUSE)
-            if not running:
-                time.sleep(pause)
-                continue
-            done, _ = wait(running, pause, FIRST_COMPLETED)
-            if model and not done:
-                _rest(model, config.COOL_OFF)
-                error = "timeout"
-            for call in done:
-                name = running.pop(call)
+                calls[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
+                not_before[model] = time.monotonic() + config.HEDGE_AFTER * 0.9
+            answered = _wait_for_any(calls, min(remaining, config.HEDGE_AFTER if model else config.RETRY_PAUSE))
+            if model and not answered:
+                traffic(model).rest(config.COOL_OFF)
+                problem = "timeout"
+            for call in answered:
+                model = calls.pop(call)
                 try:
                     return call.result()
-                except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as failure:
-                    error = type(failure).__name__   # the message could contain customer data, so keep only the type
-                    _rest(name, config.DAY_LIMIT_COOL_OFF if "PerDay" in str(failure) else config.COOL_OFF)
-                    failed.add(name)
+                except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as error:
+                    problem = type(error).__name__   # the message could contain customer data, so keep only the type
+                    traffic(model).rest(config.DAY_LIMIT_COOL_OFF if "PerDay" in str(error) else config.COOL_OFF)
+                    not_before[model] = time.monotonic() + config.RETRY_PAUSE * 0.9
     finally:
         pool.shutdown(wait=False)
-    raise ModelError(f"Model call failed: {error}")
+    raise ModelError(f"Model call failed: {problem}")
 
 
-# --- Which model to ask, and how often ---------------------------------------
-
-_resting_until: dict[str, float] = {}
-_sent: dict[str, list[float]] = {}   # when each model was asked during the last minute
-_sent_lock = threading.Lock()
-
-
-def _resting(model: str) -> bool:
-    return _resting_until.get(model, 0) > time.monotonic()
+def _wait_for_any(calls: dict, seconds: float) -> set:
+    if not calls:
+        time.sleep(seconds)
+        return set()
+    return wait(calls, seconds, FIRST_COMPLETED).done
 
 
-def _rest(model: str, seconds: float) -> None:
-    _resting_until[model] = time.monotonic() + seconds
+# --- Keeping within the free limits ------------------------------------------
+
+class Traffic:
+    """What we have asked of one model lately. Shared by all conversations."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self.asked_at = deque()
+        self.back_at = 0.0   # a model that let us down is asked last until then
+        self.lock = threading.Lock()
+
+    def left(self) -> int:
+        """Requests still free in the current minute."""
+        while self.asked_at and self.asked_at[0] < time.monotonic() - 60:
+            self.asked_at.popleft()
+        return self.per_minute - len(self.asked_at)
+
+    def take(self) -> bool:
+        """Use one request, if there is one."""
+        with self.lock:
+            if self.left() <= 0:
+                return False
+            self.asked_at.append(time.monotonic())
+            return True
+
+    def rest(self, seconds: float) -> None:
+        self.back_at = time.monotonic() + seconds
+
+    def resting(self) -> bool:
+        return self.back_at > time.monotonic()
 
 
-def _in_order() -> list[str]:
-    return sorted(config.MODELS, key=_resting)
+_traffic: dict[config.Model, Traffic] = {}
 
 
-def _per_minute(model: str) -> int:
-    return config.REQUESTS_PER_MINUTE.get(model, config.DEFAULT_PER_MINUTE)
+def traffic(model: config.Model) -> Traffic:
+    return _traffic.setdefault(model, Traffic(model.per_minute))
 
 
-def _used(model: str) -> int:
-    """Requests sent in the last 60 seconds. Call it with the lock held."""
-    _sent[model] = [sent for sent in _sent.get(model, []) if time.monotonic() - sent < 60]
-    return len(_sent[model])
+def by_preference() -> list[config.Model]:
+    return sorted(config.MODELS, key=lambda model: traffic(model).resting())
 
 
-def _take_request(model: str) -> bool:
-    """Count one request against the model's limit, or return False if it has none left this minute."""
-    with _sent_lock:
-        if _used(model) >= _per_minute(model):
-            return False
-        _sent[model].append(time.monotonic())
-        return True
-
-
-def has_room() -> bool:
-    """True while less than half of this minute's requests are used. A model that is resting offers none."""
-    ready = [model for model in config.MODELS if not _resting(model)]
-    with _sent_lock:
-        return sum(map(_used, ready)) < sum(map(_per_minute, ready)) / 2
+def can_afford_extra() -> bool:
+    """Whether to spend a request on something optional: the models that are working have over half their minute left."""
+    working = [traffic(model) for model in config.MODELS if not traffic(model).resting()]
+    left = 0
+    for each in working:
+        with each.lock:
+            left += each.left()
+    return left * 2 > sum(each.per_minute for each in working)
 
 
 # --- The providers -----------------------------------------------------------
 
-def _ask_once(model, system, messages, timeout, schema) -> dict:
-    call = _ask_anthropic if config.split_model(model)[0] == "anthropic" else _ask_openai_style
+def _ask_once(model: config.Model, system, messages, timeout, schema) -> dict:
+    call = _ask_anthropic if model.provider == "anthropic" else _ask_openai_style
     form = json.loads(call(model, system, messages, timeout, schema))
     if not all(name in form for name in schema["required"]):
         raise ValueError("incomplete form")
     return form
 
 
-_clients: dict = {}
-
-
-def _client(provider, factory, **options):
-    if provider not in _clients:
-        key = os.getenv(config.KEY_NAMES[provider]) or "missing"
-        _clients[provider] = factory(api_key=key, max_retries=0, **options)
-    return _clients[provider]
+@functools.cache
+def _client(provider: str):
+    """One client per provider, so that connections are reused. We do our own retrying."""
+    details = config.PROVIDERS[provider]
+    options = {"api_key": os.getenv(details.key_name) or "missing", "max_retries": 0}
+    return anthropic.Anthropic(**options) if provider == "anthropic" else openai.OpenAI(base_url=details.url, **options)
 
 
 def _ask_openai_style(model, system, messages, timeout, schema) -> str:
-    """OpenAI, and the providers with an OpenAI-compatible endpoint."""
-    provider, name = config.split_model(model)
-    form, effort = {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": schema}}, config.LLM_EFFORT
-    if provider == "cohere":   # spells the form differently, and knows only "none" and "high"
-        form, effort = {"type": "json_object", "schema": schema}, "none"
-    client = _client(provider, openai.OpenAI, base_url=config.BASE_URLS.get(provider))
-    response = client.with_options(timeout=timeout).chat.completions.create(
-        model=name,
-        messages=[{"role": "system", "content": system}, *messages],
-        reasoning_effort=effort,
-        response_format=form,
-    )
+    """OpenAI, and the providers that copy its API."""
+    if model.provider == "cohere":   # its copy takes the form in another shape, and has no medium effort
+        settings = {"response_format": {"type": "json_object", "schema": schema}, "reasoning_effort": "none"}
+    else:
+        settings = {"response_format": {"type": "json_schema", "json_schema": {"name": "form", "strict": True, "schema": schema}},
+                    "reasoning_effort": config.LLM_EFFORT}
+    response = _client(model.provider).with_options(timeout=timeout).chat.completions.create(
+        model=model.name, messages=[{"role": "system", "content": system}, *messages], **settings)
     return response.choices[0].message.content
 
 
 def _ask_anthropic(model, system, messages, timeout, schema) -> str:
-    response = _client("anthropic", anthropic.Anthropic).with_options(timeout=timeout).beta.messages.create(
-        model=model,
+    response = _client("anthropic").with_options(timeout=timeout).beta.messages.create(
+        model=model.name,
         max_tokens=8000,
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         messages=messages,

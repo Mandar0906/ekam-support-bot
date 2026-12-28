@@ -24,6 +24,11 @@ pytestmark = pytest.mark.skipif(not SERVER, reason="TEST_DATABASE_SERVER is not 
 client = TestClient(api.app)
 
 
+@pytest.fixture(autouse=True)
+def plenty_of_requests(monkeypatch):
+    monkeypatch.setattr(agent, "can_afford_extra", lambda: True)
+
+
 def script(monkeypatch, *steps):
     """Make the model return these steps in order, and record what it was shown."""
     shown, remaining = [], list(steps)
@@ -76,7 +81,7 @@ KAVYA = {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}
 
 
 def test_when_requests_run_low_only_doubtful_drafts_are_reviewed(monkeypatch):
-    monkeypatch.setattr(agent, "has_room", lambda: False)
+    monkeypatch.setattr(agent, "can_afford_extra", lambda: False)
     script(monkeypatch, FEE, KAVYA)
     assert say("kavya rao fees", "g1")["handoff"] is False
     nothing_found = {"action": "lookup", "queries": ["SELECT 1 FROM doctors WHERE name = 'x'"]}
@@ -132,7 +137,7 @@ def test_admitting_ignorance_counts_as_a_handoff(monkeypatch):
 
 
 def test_health_reports_whether_a_key_is_set(monkeypatch):
-    monkeypatch.setattr(config, "LLM_API_KEY", "")
+    monkeypatch.setattr(config, "MODELS", [])
     assert client.get("/health").json()["key_set"] is False
 
 
