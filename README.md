@@ -22,7 +22,7 @@ cp .env.example .env          # add a Gemini, OpenAI or Anthropic key
 uvicorn bot.api:app --env-file .env
 ```
 
-`POST /connect {"db_url"}` returns `{"source_id"}`. `POST /chat {"source_id", "session_id", "message"}` returns `{"answer", "handoff"}`. The base URL opens a chat page for trying it by hand.
+`POST /connect {"db_url"}` returns `{"source_id"}`. `POST /chat {"source_id", "session_id", "message"}` returns `{"answer", "handoff"}`. The base URL opens a chat page.
 
 ## Test it
 
