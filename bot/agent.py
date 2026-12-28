@@ -18,7 +18,7 @@ from rapidfuzz import fuzz
 from . import config, prompts
 from .database import Database, Result, UnsafeQuery
 from .explore import Schema, get_schema, words
-from .grounding import Evidence, problems, same_word, words_in
+from .grounding import Evidence, figures_in, meanings_in, problems, same_word, words_in
 from .llm import ModelError, ask, can_afford_extra
 
 log = logging.getLogger("bot")
@@ -106,7 +106,8 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             turn.needs_review = True
         else:
             ready = Reply(plain_text(step["reply"]), False)
-            if reviewed or not (turn.needs_review or turn.guesses or can_afford_extra()):
+            doubtful = turn.needs_review or turn.guesses or skips_a_figure(step["reply"], turn)
+            if reviewed or not (doubtful or can_afford_extra()):
                 break
             feedback, reviewed = prompts.REVIEW, True
 
@@ -120,6 +121,13 @@ def admits_ignorance(reply: str, message: str) -> bool:
     """True for "I don't have details on that", unless an answer with a figure of its own comes first."""
     admission = NOT_KNOWN.search(reply)
     return bool(admission) and not set(re.findall(r"\d+", reply[:admission.start()])) - set(re.findall(r"\d+", message))
+
+
+def skips_a_figure(reply: str, turn: Turn) -> bool:
+    """True when the customer gave a figure that neither the results nor the reply mention: "Model X 2.0" is not Model X."""
+    seen = " ".join([reply, *(result.as_text() for result in turn.results)])
+    known = meanings_in(seen)
+    return any(not figure.meanings & known for figure in figures_in(turn.message))
 
 
 def faults(reply: str, schema: Schema, session: Session, turn: Turn) -> list[str]:

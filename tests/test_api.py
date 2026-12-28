@@ -99,6 +99,14 @@ def test_a_checked_draft_is_sent_when_its_review_cannot_run(monkeypatch):
     assert say("kavya rao fees", "h2")["handoff"] is False
 
 
+def test_a_figure_the_reply_skips_forces_a_review(monkeypatch):
+    monkeypatch.setattr(agent, "can_afford_extra", lambda: False)
+    shown = script(monkeypatch, FEE, KAVYA, {"action": "handoff"})
+    assert say("fees of kavya rao clinic 2.0", "g3")["handoff"] is True and "check your draft" in shown[2]
+    script(monkeypatch, FEE, KAVYA)
+    assert say("is kavya rao under rs 900", "g4")["handoff"] is False
+
+
 @pytest.mark.parametrize("reply", ["Dr Sunita Verma charges Rs 900.", "Dr Kavya Rao charges Rs 950."])
 def test_a_draft_that_failed_the_check_in_code_is_never_sent(monkeypatch, reply):
     script(monkeypatch, FEE, {"action": "answer", "reply": reply}, ModelError("no free requests left"))

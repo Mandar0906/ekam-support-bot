@@ -18,6 +18,8 @@ others (item, version, place, date, record number) unless the customer starts a 
 - "Stored values" lists real values that match the customer's words, or are only similar to them. Prefer those over \
 guessing \
 spellings, and ignore the ones that do not fit.
+- A new, next or numbered edition ("X 2.0", "the new X", "X Pro") is not X. If the data has only X, do not answer with \
+facts about X: hand off.
 - When you act on a value that is only similar to what they typed, name it in the reply so that they can correct you. \
 If two \
 different values fit equally well and the answers differ, give both, or ask which one if there are many.
@@ -34,6 +36,8 @@ and suggest close alternatives that are available.
 - Do every calculation in SQL: totals, discounts, percentages, date differences, deadlines, unit conversions \
 (90 minutes to 1.5 hours). Never write a figure from memory into a query. Use CURRENT_DATE for today. Every number in \
 your reply has to appear in a result, including how many of something there are.
+- A total adds only what the customer asked for. If one of the items could be either of two things, give a separate total \
+for each choice, and never add the choices together.
 - Rules and policies are often stored as text. When a question depends on one, read it and apply it to the \
 customer's actual record: their record's status, dates and amount.
 - Tables marked ALL ROWS are complete, so you can answer from them directly. But always count, and find the cheapest, longest, \
@@ -100,7 +104,7 @@ Customer's new message: {message}"""
 
 REVIEW = """\
 Before this is sent, check your draft against the results above, as a strict colleague would:
-1. Does it answer exactly what the customer asked, including details carried over from earlier turns?
+1. Does it answer exactly what the customer asked, about the very item they named and not a similar one, including details carried over from earlier turns?
 2. Do the queries have the right joins and filters? Is anything unavailable offered, or an available match left out?
 3. Is every name, price, date, quantity and rule in it supported by the row it belongs to? Remove anything that is not. \
 When a row holds a pair of figures (usual and member price, before and after discount, each and total, open and close), is each \
