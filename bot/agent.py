@@ -18,7 +18,7 @@ from rapidfuzz import fuzz
 from . import config, prompts
 from .database import Database, Result, UnsafeQuery
 from .explore import Schema, get_schema, words
-from .grounding import Evidence, problems, words_in
+from .grounding import Evidence, problems, same_word, words_in
 from .llm import ModelError, ask, can_afford_extra
 
 log = logging.getLogger("bot")
@@ -30,7 +30,8 @@ kitne kitni kis kaun konsa kya ko koi le liye mein mera mere mujhe nahi nahin pa
 
 # "Cheapest" and the like must be decided by the database, not by the model reading down a list.
 SUPERLATIVE = re.compile(r"\b(?:cheapest|lowest|highest|longest|shortest|earliest|soonest|oldest|newest|biggest|largest|smallest"
-                         r"|(?:most|least) (?:expensive|costly|experienced|popular|affordable)|sabse|sasta|sasti|saste)\b", re.I)
+                         r"|(?:most|least) (?:expensive|costly|experienced|popular|affordable)|sasta|sasti|saste"
+                         r"|sabse (?:kam|zyada|jyada|mehnga|mehngi|bada|badi|chota|choti|lamba|lambi|jaldi|accha|acchi))\b", re.I)
 RANKED = re.compile(r"\border by\b|\bmin\s*\(|\bmax\s*\(|\brank\s*\(", re.I)
 
 # A reply that admits this is a hand-off, even when the model filed it as an answer.
@@ -45,6 +46,7 @@ class Turn:
     queries: list[str] = field(default_factory=list)
     results: list[Result] = field(default_factory=list)
     guesses: dict[str, str] = field(default_factory=dict)   # {word as typed: stored value it resembles}
+    told_to_rank: bool = False    # the rule about "cheapest" is mentioned once: "you are the cheapest!" needs no query
     needs_review: bool = False    # a query found nothing or failed, or a draft was wrong, so do not skip the review
 
 
@@ -131,9 +133,10 @@ def faults(reply: str, schema: Schema, session: Session, turn: Turn) -> list[str
     asked_with_sql = " ".join(turn.queries).lower()
     for typed, value in turn.guesses.items():
         meant = closest_word(typed, value)
-        if meant in words_in(asked_with_sql) and meant not in words_in(reply):
+        if meant in words_in(asked_with_sql) and not any(same_word(meant, word) for word in words_in(reply)):
             found.append(f"the customer wrote '{typed}' and you took it to mean '{value}'. Name '{value}' in the reply, so they can tell")
-    if SUPERLATIVE.search(turn.message) and not RANKED.search(asked_with_sql):
+    if SUPERLATIVE.search(turn.message) and not RANKED.search(asked_with_sql) and not turn.told_to_rank:
+        turn.told_to_rank = True
         found.append("cheapest, longest and so on must come from a query with ORDER BY, MIN or MAX")
     return found
 
@@ -163,13 +166,16 @@ def similar_values(schema: Schema, turn: Turn) -> list[str]:
     phrases += [t for t in tokens if t not in FILLER and len(t) > 2]
     lines, seen = [], set()
     for phrase in phrases:
-        hits = [hit for hit in schema.matches(phrase, limit=4) if hit[:2] not in seen]
+        matches = schema.matches(phrase, limit=4)
+        exact = any(set(words(phrase)) <= set(words(value)) for value, _, _ in matches)
+        hits = [hit for hit in matches if hit[:2] not in seen]
         seen |= {hit[:2] for hit in hits}
         if not hits:
             continue
-        exact = any(set(words(phrase)) <= set(words(value)) for value, _, _ in hits)
-        if not exact and phrase.isalpha() and phrase not in schema.words and len(hits[0][0]) <= 40:
-            turn.guesses[phrase] = hits[0][0]
+        value = hits[0][0]
+        looks_misspelt = phrase.isalpha() and len(phrase) >= 5 and fuzz.ratio(phrase, closest_word(phrase, value)) >= 72
+        if looks_misspelt and not exact and phrase not in schema.words and len(value) <= 40:
+            turn.guesses[phrase] = value
         fits = "; ".join(f"{column} = '{value}'" for value, column, _ in hits)
         lines.append(f"'{phrase}' {'matches' if exact else 'is only similar to'}: {fits}")
     return lines[:15]

@@ -36,7 +36,8 @@ and suggest close alternatives that are available.
 your reply has to appear in a result, including how many of something there are.
 - Rules and policies are often stored as text. When a question depends on one, read it and apply it to the \
 customer's actual record: their record's status, dates and amount.
-- Tables marked ALL ROWS are complete, so you can answer from them directly. For all other tables, run a query. The \
+- Tables marked ALL ROWS are complete, so you can answer from them directly. But always count, and find the cheapest, longest, \
+nearest and so on, with a query (COUNT, ORDER BY). For all other tables, run a query. The \
 example rows are only examples.
 
 WRITING THE REPLY
@@ -101,7 +102,9 @@ REVIEW = """\
 Before this is sent, check your draft against the results above, as a strict colleague would:
 1. Does it answer exactly what the customer asked, including details carried over from earlier turns?
 2. Do the queries have the right joins and filters? Is anything unavailable offered, or an available match left out?
-3. Is every name, price, date, quantity and rule in it supported by the row it belongs to? Remove anything that is not.
+3. Is every name, price, date, quantity and rule in it supported by the row it belongs to? Remove anything that is not. \
+When a row holds a pair of figures (usual and member price, before and after discount, each and total, open and close), is each \
+one called by its right name?
 4. Is any total, count, comparison or date worked out by you rather than by a query? Then query it now.
 5. Does it tell anything about a customer, patient, guest or student who was found by name and not by a record number? \
 Then the action must be "handoff", even if they say it is themselves.

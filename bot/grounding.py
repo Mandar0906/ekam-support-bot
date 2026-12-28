@@ -7,6 +7,7 @@ Three questions are asked about every reply:
 
 Evidence is the rows that came back from the database, the small tables shown in full, and the customer's own words.
 """
+import os
 import re
 from dataclasses import dataclass
 
@@ -22,6 +23,9 @@ SLASH_DATE = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b")
 A_DATE = re.compile(r"\d{4}-\d\d-\d\d|\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$")
 DAY_MONTH = re.compile(rf"\b{DAY}\s*(?:of\s+)?[- ]?{MONTH}\b|\b{MONTH}\.?\s+{DAY}\b", re.I)
 TIME = re.compile(r"\b(\d{1,2})(?::(\d\d))?(?::\d\d(?:\.\d+)?)?\s*([ap])\.?m\b|\b(\d{1,2}):(\d\d)(?::\d\d(?:\.\d+)?)?", re.I)
+# "subah 10 baje", "saade 10 baje" (10:30), and both ends of "10 se 1 baje"
+BAJE = re.compile(r"(?:\b(saade|sadhe|sava|sawa|paune)\s+)?\b(\d{1,2})(?::(\d\d))?(?=\s*(?:(?:se|to|-|–)\s*\d{1,2}(?::\d\d)?\s*)?(?:baje|बजे))", re.I)
+QUARTERS = {"saade": 30, "sadhe": 30, "sava": 15, "sawa": 15, "paune": -15}
 SCALED = re.compile(r"(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lacs?|crores?|cr|million|mn)\b", re.I)
 SCALES = {"k": 1e3, "t": 1e3, "l": 1e5, "c": 1e7, "m": 1e6}
 NUMBER = re.compile(r"\d+(?:,\d+)*(?:\.\d+)?")
@@ -65,6 +69,9 @@ def figures_in(text: str, stored: bool = False) -> list[Figure]:
             return [exact, either_half]
         return [exact] if match[3] or minutes >= 780 else [either_half]
 
+    def baje(match):   # morning or evening is not checked
+        return [("clock", (int(match[2]) * 60 + int(match[3] or 0) + QUARTERS.get((match[1] or "").lower(), 0)) % 720)]
+
     def number(match):
         value = float(match.group().replace(",", ""))
         return [("number", value)] + ([("number", round(value, places)) for places in (0, 1, 2)] if stored else [])
@@ -72,6 +79,7 @@ def figures_in(text: str, stored: bool = False) -> list[Figure]:
     take(ISO_DATE, lambda m: [("day", (int(m[2]), int(m[3])))] + ([("number", float(m[1]))] if stored else []))
     take(SLASH_DATE, slash_date)
     take(DAY_MONTH, day_month)
+    take(BAJE, baje)
     take(TIME, time_of_day)
     take(CODE, lambda m: [("code", m.group().lower())])   # G-11 is not eleven of anything
     take(SPELT_QUANTITY, lambda m: [("number", float(SPELT[m[1].lower()]))])
@@ -82,6 +90,13 @@ def figures_in(text: str, stored: bool = False) -> list[Figure]:
 
 def meanings_in(text: str) -> set:
     return {meaning for figure in figures_in(text, stored=True) for meaning in figure.meanings}
+
+
+def same_word(a: str, b: str) -> bool:
+    """mattress and mattresses, or dermatology and dermatologists. Not Sunita and Sunil."""
+    shorter, longer = sorted((a, b), key=len)
+    shared = len(os.path.commonprefix([a, b]))
+    return longer in (shorter, shorter + "s", shorter + "es") or shared >= max(6, len(shorter) - 2)
 
 
 # --- The evidence -----------------------------------------------------------
@@ -128,18 +143,21 @@ class Evidence:
     @staticmethod
     def _is_no_fact(table: Result, i: int, cell) -> bool:
         """A figure typed into the SQL proves nothing, and a row id of 7 must not support "7 left"."""
-        small_id = re.search(r"(^|_|[a-z](?=I))[a-z]{0,3}id$", table.columns[i], re.I) and str(cell).isdigit() and int(cell) < 1000
-        return table.columns[i] in table.typed_in or bool(small_id)
+        last_word = re.split(r"[_ ]|(?<=[a-z])(?=[A-Z])", table.columns[i])[-1].lower()
+        is_id = last_word.endswith("id") and len(last_word) <= 5 and last_word not in {"paid", "valid", "void"}
+        return table.columns[i] in table.typed_in or (is_id and str(cell).isdigit() and int(cell) < 1000)
 
 
 # --- The check --------------------------------------------------------------
 
 # A new clause starts here. "Rs. 500" and "Dr. Rao" do not end a sentence.
 BREAK = re.compile(r"(?<!\brs)(?<!\bdr)(?<!\bmr)(?<!\bno)[,;.!?:](?=\s|$)|\n|\s(?:while|whereas|but|lekin|jabki)\s|"
-                   r"\s(?P<joins>and|aur|or|ya)\s", re.I)
+                   r"\s(?P<joins>and|aur|or|ya|plus)\s", re.I)
 CAPITALISED = re.compile(r"[A-Z][^\W\d_]*(?:'s)?")
 NOT_NAMES = set("""i am pm rs inr dr mr mrs ms ok ist faq sorry yes no monday tuesday wednesday thursday friday saturday sunday
-mon tue tues wed thu thurs fri sat sun january february march april june july august september october november december indian india""".split()) | set(MONTHS)
+mon tue tues wed thu thurs fri sat sun january february march april june july august september october november december indian india
+somvaar somvar mangalvaar mangalvar budhvaar budhvar guruvaar guruvar shukravaar shukravar shanivaar shanivar ravivaar ravivar
+sir madam ma mrp gst emi upi otp cod id""".split()) | set(MONTHS)
 OPENERS = set("""a an the our we you your it its this that these those there here for in on at to from with all both each every if when
 while since as because but and or so also currently unfortunately please thank thanks hello hi haan ji nahi hamare hamari aapka aapki
 aapke is are was has have which most only no yes sorry however they he she their his her by after before until under between one
@@ -228,6 +246,6 @@ def _unknown_names(reply: str, known: set[str]) -> list[str]:
         starts_sentence = not reply[:match.start()].strip() or re.search(r"[.!?:\n]\s*$", reply[:match.start()])
         if starts_sentence and (word in OPENERS or not re.match(r"\s(?!Rs\b|INR\b)[A-Z]", reply[match.end():])):
             continue   # an ordinary first word
-        if len(word) > 1 and not {word, word.removesuffix("s"), word + "s"} & (known | NOT_NAMES):
+        if len(word) > 1 and word not in NOT_NAMES and not any(same_word(word, other) for other in known):
             unknown.append(match.group())
     return unknown

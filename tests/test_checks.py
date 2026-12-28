@@ -144,3 +144,50 @@ def test_counting_and_adding_must_come_from_sql():
     rows = Result(["name", "price"], [("Sugar", 100), ("Iron", 250), ("Zinc", 300)])
     assert check("We have 3 tests.", rows) and check("Together that is Rs 350.", rows)
     assert check("Together that is Rs 350.", rows, Result(["total"], [(350,)])) == []
+
+
+def test_the_rule_about_cheapest_never_costs_a_good_answer():
+    schema = Schema({}, [], [])
+    assert faults("You can cancel a day before.", schema, Session(), Turn("sabse pehle yeh batao cancellation policy kya hai")) == []
+    turn = Turn("you guys are the cheapest, thanks!")
+    assert "ORDER BY" in faults("You're welcome!", schema, Session(), turn)[0]
+    assert faults("You're welcome!", schema, Session(), turn) == []   # said once, then dropped
+
+
+@pytest.mark.parametrize("reply, supported", [
+    ("Subah 10 baje khulta hai.", True), ("10 se 7 baje tak khula hai.", True), ("Saade 5 baje last slot hai.", True),
+    ("Subah 9 baje khulta hai.", False), ("Saade 7 baje band hota hai.", False), ("10 se 8 baje tak.", False),
+])
+def test_hinglish_times_are_read(reply, supported):
+    hours = Result(["opens", "closes", "last_slot"], [("10:00:00", "19:00:00", "17:30:00")])
+    assert (check(reply, hours) == []) is supported
+
+
+@pytest.mark.parametrize("column, counts", [
+    ("paid", True), ("fee_paid", True), ("feePaid", True), ("id", False), ("order_id", False), ("orderID", False), ("cid", False)])
+def test_paid_is_not_an_id(column, counts):
+    assert (check("You paid Rs 900.", Result([column], [(900,)])) == []) is counts
+
+
+def test_close_forms_of_a_name_are_the_same_name():
+    schema = Schema({}, [], [])
+    found = Result(["title", "price"], [("Mattress", 900)])
+    turn = Turn("matress price", queries=["SELECT * FROM p WHERE title = 'Mattress'"], results=[found], guesses={"matress": "Mattress"})
+    assert faults("Our mattresses cost Rs 900.", schema, Session(), turn) == []
+    assert faults("It costs Rs 900.", schema, Session(), turn)
+    skin = Result(["title"], [("Dermatology",), ("Sunita",)])
+    assert check("Our Dermatologists are in, Sir. Ma'am, the MRP is on the bill. Milte hain Somvar ko.", skin) == []
+    assert "Sunil" in check("Please ask for Sunil today.", skin)[0]
+
+
+def test_ordinary_words_are_not_guesses():
+    schema = Schema({}, [], [("Tier Bookshelf", "p.name"), ("Andheri West", "b.area"), ("Noor", "f.name"), ("Kapoor", "c.name")])
+    turn = Turn("delivery time for noor under 5 days, noor sofa")
+    similar_values(schema, turn)
+    assert turn.guesses == {}
+
+
+def test_plus_separates_two_items():
+    tests = Result(["name", "price"], [("Lipid Profile", 800), ("Vitamin D", 1400)])
+    assert check("Lipid Profile Rs 800 plus Vitamin D Rs 1,400.", tests) == []
+    assert check("Lipid Profile Rs 1,400 plus Vitamin D Rs 800.", tests)
