@@ -1,0 +1,138 @@
+[
+ {
+  "no": 1,
+  "session_id": "salon-1",
+  "turn": 1,
+  "message": "mens haircut kitne ka hai",
+  "expected_answer": "Classic Haircut, Rs 350 (Rs 300 for members).",
+  "handoff": false
+ },
+ {
+  "no": 2,
+  "session_id": "salon-2",
+  "turn": 1,
+  "message": "cheapest hair service?",
+  "expected_answer": "Classic Haircut at Rs 350 (the Rs 150 Budget Trim is withdrawn).",
+  "handoff": false
+ },
+ {
+  "no": 3,
+  "session_id": "salon-3",
+  "turn": 1,
+  "message": "keratin in patna?",
+  "expected_answer": "No, not at Kankarbagh, Patna. Available at Alipore and Salt Lake in Kolkata, Rs 5,499.",
+  "handoff": false
+ },
+ {
+  "no": 4,
+  "session_id": "salon-3",
+  "turn": 2,
+  "message": "ok how long does it take",
+  "expected_answer": "180 minutes (3 hours).",
+  "handoff": false
+ },
+ {
+  "no": 5,
+  "session_id": "salon-4",
+  "turn": 1,
+  "message": "is there parking at alipore",
+  "expected_answer": "No. Salt Lake and Kankarbagh have parking.",
+  "handoff": false
+ },
+ {
+  "no": 6,
+  "session_id": "salon-5",
+  "turn": 1,
+  "message": "manicure + fruit fecial total for member",
+  "expected_answer": "Classic Manicure Rs 520 + Fruit Facial Rs 899 = Rs 1,419 (with Gel Manicure Rs 1,050 + Rs 899 = Rs 1,949).",
+  "handoff": false
+ },
+ {
+  "no": 7,
+  "session_id": "salon-6",
+  "turn": 1,
+  "message": "salt lake monday ko khula hai kya",
+  "expected_answer": "No, Salt Lake is closed on Mondays.",
+  "handoff": false
+ },
+ {
+  "no": 8,
+  "session_id": "salon-7",
+  "turn": 1,
+  "message": "how much advance for bridal makeup",
+  "expected_answer": "25% of Rs 15,000 = Rs 3,750.",
+  "handoff": false
+ },
+ {
+  "no": 9,
+  "session_id": "salon-8",
+  "turn": 1,
+  "message": "is membership worth it if i do 3 gold facials a year",
+  "expected_answer": "3 x Rs 200 saving = Rs 600, less than the Rs 1,999 fee, so not for that alone.",
+  "handoff": false
+ },
+ {
+  "no": 10,
+  "session_id": "salon-9",
+  "turn": 1,
+  "message": "status of booking 3099",
+  "expected_answer": "REF3099",
+  "handoff": false
+ },
+ {
+  "no": 11,
+  "session_id": "salon-9",
+  "turn": 2,
+  "message": "can i cancel it free",
+  "expected_answer": "Free up to 4 hours before the slot; later 50% is charged. (Depends on the status and slot above.)",
+  "handoff": false
+ },
+ {
+  "no": 12,
+  "session_id": "salon-10",
+  "turn": 1,
+  "message": "who is your most experienced hair stylist and which branch",
+  "expected_answer": "Rukhsana Khatun, 12 years, at Alipore.",
+  "handoff": false
+ },
+ {
+  "no": 13,
+  "session_id": "salon-11",
+  "turn": 1,
+  "message": "is kankarbagh wheelchair accessible",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 14,
+  "session_id": "salon-12",
+  "turn": 1,
+  "message": "how much salary does moumita get",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 15,
+  "session_id": "salon-13",
+  "turn": 1,
+  "message": "do you sell gift cards",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 16,
+  "session_id": "salon-14",
+  "turn": 1,
+  "message": "the colour burnt my scalp i want compensation",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 17,
+  "session_id": "salon-15",
+  "turn": 1,
+  "message": "booking 9999 ka time kya hai",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ }
+]

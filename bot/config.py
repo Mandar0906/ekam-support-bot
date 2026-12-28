@@ -15,7 +15,7 @@ MODELS = [m.strip() for m in (os.getenv("LLM_MODELS") or DEFAULT_MODELS[LLM_PROV
 LLM_EFFORT = os.getenv("LLM_EFFORT", "medium")  # low | medium | high
 HEDGE_AFTER = float(os.getenv("HEDGE_AFTER_SECONDS", "7"))  # how long a model may stay silent
 RETRY_PAUSE = 2                                            # seconds to wait when every model has failed
-COOL_OFF = 60                                              # seconds a failing model is not asked first
+COOL_OFF = 20                                              # seconds a failing model is not asked first
 
 # --- Answering -------------------------------------------------------------
 MAX_STEPS = int(os.getenv("MAX_STEPS", "6"))              # model turns per customer message

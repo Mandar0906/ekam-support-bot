@@ -84,20 +84,24 @@ class Schema:
     full_rows: str = ""            # contents of the tables that are small enough to show whole
     explored_at: float = 0
 
+    def __post_init__(self):
+        self._plain = [utils.default_process(value) for value, _ in self.index]   # lower case, no punctuation
+
     def find_similar(self, phrase: str, limit: int = 8) -> list[str]:
         """Real database values that look like the phrase, best first. Forgives typos."""
-        hits = process.extract(phrase, [value for value, _ in self.index], scorer=similarity,
-                               processor=utils.default_process, score_cutoff=72, limit=limit * 3)
-        found = dict.fromkeys(f"{self.index[i][1]} = '{value}'" for value, _, i in hits)
+        phrase, scores = utils.default_process(phrase), {}
+        for scorer, weight in SCORERS:   # rapidfuzz compares the whole list in compiled code, which keeps this fast
+            for value, score, i in process.extract(phrase, self._plain, scorer=scorer, score_cutoff=72 / weight, limit=None):
+                part_of_a_name = min(len(phrase), len(value)) >= 4 and (scorer is not fuzz.partial_ratio or len(phrase) <= len(value))
+                if scorer is fuzz.ratio or part_of_a_name:
+                    scores[i] = max(scores.get(i, 0), score * weight)
+        hits = sorted(scores, key=lambda i: (-scores[i], i))[:limit * 3]
+        found = dict.fromkeys(f"{self.index[i][1]} = '{self.index[i][0]}'" for i in hits)
         return list(found)[:limit]
 
 
-def similarity(a: str, b: str, **_) -> float:
-    """Whole-phrase similarity, or slightly less for a phrase that matches part of a value."""
-    whole = fuzz.ratio(a, b)
-    if min(len(a), len(b)) < 4:
-        return whole
-    return max(whole, 0.95 * fuzz.token_set_ratio(a, b), 0.9 * fuzz.partial_ratio(a, b) if len(a) <= len(b) else 0)
+# The whole phrase, or for slightly less: the same words in another order, or a part of a longer value.
+SCORERS = [(fuzz.ratio, 1.0), (fuzz.token_set_ratio, 0.95), (fuzz.partial_ratio, 0.9)]
 
 
 def quote(name: str) -> str:
