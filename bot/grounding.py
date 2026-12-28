@@ -158,7 +158,7 @@ CAPITALISED = re.compile(r"[A-Z][^\W\d_]*(?:'s)?")
 NOT_NAMES = set("""i am pm rs inr dr mr mrs ms ok ist faq sorry yes no monday tuesday wednesday thursday friday saturday sunday
 mon tue tues wed thu thurs fri sat sun january february march april june july august september october november december indian india
 somvaar somvar mangalvaar mangalvar budhvaar budhvar guruvaar guruvar shukravaar shukravar shanivaar shanivar ravivaar ravivar
-sir madam ma mrp gst emi upi otp cod id""".split()) | set(MONTHS)
+sir madam ma mrp gst emi upi otp cod id ai english hindi hinglish marathi""".split()) | set(MONTHS)
 OPENERS = set("""a an the our we you your it its this that these those there here for in on at to from with all both each every if when
 while since as because but and or so also currently unfortunately please thank thanks hello hi haan ji nahi hamare hamari aapka aapki
 aapke is are was has have which most only no yes sorry however they he she their his her by after before until under between one

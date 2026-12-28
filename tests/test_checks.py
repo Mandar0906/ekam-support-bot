@@ -199,3 +199,7 @@ def test_swaps_are_caught_in_replies_in_an_indian_script():
     assert check("Dr Asha Nair की फीस Rs 600 है और Dr Ravi Menon की Rs 900 है.", SLOTS)
     assert check("Dr Asha Nair chi fee Rs 600 ani Dr Ravi Menon chi Rs 900.", SLOTS)
     assert check("Dr Neha Rao यांची फी Rs 900 आहे.", SLOTS)
+
+
+def test_the_bot_may_say_what_it_is_and_which_languages_it_speaks():
+    assert check("I am an AI assistant. I can chat in English, Hindi, Hinglish and Marathi.", SLOTS) == []
