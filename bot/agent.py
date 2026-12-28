@@ -134,9 +134,10 @@ def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: floa
     wait(running, timeout=max(0, deadline - time.monotonic() - 3))
     for query, future in zip(queries, running):
         try:
-            result = future.result(timeout=0).as_text()
+            found = future.result(timeout=0)
+            result = found.as_text() if found.rows else prompts.NO_ROWS
             turn.queries.append(query)
-            turn.results += result + "\n"
+            turn.results += found.as_text() + "\n"
         except UnsafeQuery as error:
             result = f"REFUSED: {error}"
         except (TimeoutError, psycopg_pool.PoolTimeout):
