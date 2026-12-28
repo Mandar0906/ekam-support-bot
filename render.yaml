@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: any-database-support-bot
+    runtime: docker
+    plan: starter          # the free plan sleeps, which would time out the first messages
+    region: singapore
+    healthCheckPath: /health
+    autoDeploy: true       # every push goes live, so do not push after the code freeze
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true

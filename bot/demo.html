@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Any-database support bot</title>
+<style>
+  :root { color-scheme: light; --ink: #1d2b2a; --line: #d5dedb; --accent: #0f6b5c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.5 system-ui, sans-serif; color: var(--ink); background: #f3f6f5; }
+  main { max-width: 720px; height: 100dvh; margin: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 22px; margin: 0; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  button { font: inherit; padding: 10px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { min-height: 1.5em; font-size: 15px; }
+  #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .message { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 1px solid var(--line); align-self: flex-start; }
+  .customer { align-self: flex-end; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .handoff { background: #fff4dc; border-color: #e5c67e; }
+  .handoff::before { content: "Handed to a human"; display: block; font-size: 13px; font-weight: 600; }
+</style>
+<main>
+  <h1>Any-database support bot</h1>
+  <form id="connect">
+    <input id="url" type="password" placeholder="postgresql://user:password@host/dbname" aria-label="Connection string" autocomplete="off" required>
+    <button>Connect</button>
+  </form>
+  <div id="status" role="status">Connect a PostgreSQL database to start.</div>
+  <div id="chat" aria-live="polite"></div>
+  <form id="send">
+    <input id="message" placeholder="Ask as a customer" aria-label="Message" autocomplete="off" required disabled>
+    <button disabled>Send</button>
+    <button type="button" id="fresh" disabled>New chat</button>
+  </form>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const sendControls = $("send").querySelectorAll("input, button");
+  let source, session;
+
+  async function post(path, body) {
+    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The request failed.");
+    return data;
+  }
+  function show(text, kind) {
+    const bubble = document.createElement("div");
+    bubble.className = "message " + kind;
+    bubble.textContent = text;
+    $("chat").append(bubble);
+    bubble.scrollIntoView();
+    return bubble;
+  }
+  function newChat() { session = "web-" + Date.now(); $("chat").replaceChildren(); $("message").focus(); }
+  function enable(on) { sendControls.forEach(control => control.disabled = !on); }
+
+  $("connect").onsubmit = async event => {
+    event.preventDefault();
+    $("status").textContent = "Reading the database...";
+    try {
+      const started = Date.now();
+      source = (await post("connect", { db_url: $("url").value })).source_id;
+      $("status").textContent = `Connected in ${((Date.now() - started) / 1000).toFixed(1)} seconds.`;
+      enable(true); newChat();
+    } catch (error) { $("status").textContent = error.message; }
+  };
+  $("send").onsubmit = async event => {
+    event.preventDefault();
+    const message = $("message").value.trim();
+    if (!message) return;
+    $("message").value = "";
+    show(message, "customer");
+    const waiting = show("...", "");
+    enable(false);
+    try {
+      const reply = await post("chat", { source_id: source, session_id: session, message });
+      waiting.textContent = reply.answer;
+      if (reply.handoff) waiting.classList.add("handoff");
+    } catch (error) { waiting.textContent = error.message; }
+    enable(true); $("message").focus();
+  };
+  $("fresh").onclick = newChat;
+</script>
+</html>

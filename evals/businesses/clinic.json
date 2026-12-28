@@ -1,0 +1,114 @@
+[
+ {
+  "no": 1,
+  "session_id": "clinic-1",
+  "turn": 1,
+  "message": "kavya rao ki fees kitni hai",
+  "expected_answer": "Dr Kavya Rao's consultation fee is Rs 900.",
+  "handoff": false
+ },
+ {
+  "no": 2,
+  "session_id": "clinic-2",
+  "turn": 1,
+  "message": "skin doctor on monday in indiranagar?",
+  "expected_answer": "Yes, Dr Kavya Rao (Dermatology), Monday 10 AM to 1 PM at Indiranagar.",
+  "handoff": false
+ },
+ {
+  "no": 3,
+  "session_id": "clinic-2",
+  "turn": 2,
+  "message": "and in HSR?",
+  "expected_answer": "Dr Arjun Pillai (Dermatology), Monday 9:30 AM to 12:30 PM at HSR Layout.",
+  "handoff": false
+ },
+ {
+  "no": 4,
+  "session_id": "clinic-3",
+  "turn": 1,
+  "message": "whats the cheapest lab test",
+  "expected_answer": "Complete Blood Count, Rs 350.",
+  "handoff": false
+ },
+ {
+  "no": 5,
+  "session_id": "clinic-4",
+  "turn": 1,
+  "message": "lipid profile and vitamin d at home, total kitna hoga",
+  "expected_answer": "Rs 2,200. Home collection is free because the bill is above Rs 1,000.",
+  "handoff": false
+ },
+ {
+  "no": 6,
+  "session_id": "clinic-5",
+  "turn": 1,
+  "message": "can i see dr leela menon next week?",
+  "expected_answer": "No, she is on leave until 15 January 2027.",
+  "handoff": false
+ },
+ {
+  "no": 7,
+  "session_id": "clinic-6",
+  "turn": 1,
+  "message": "which branches are open on sunday",
+  "expected_answer": "Indiranagar (Bengaluru) and Powai (Mumbai).",
+  "handoff": false
+ },
+ {
+  "no": 8,
+  "session_id": "clinic-7",
+  "turn": 1,
+  "message": "do you have a dentist",
+  "expected_answer": "No. The specialities are Dermatology, Paediatrics, Cardiology and Orthopaedics (listing those with doctors is fine).",
+  "handoff": false
+ },
+ {
+  "no": 9,
+  "session_id": "clinic-8",
+  "turn": 1,
+  "message": "is ICICI Lombard insurance cashless with you?",
+  "expected_answer": "No, cashless is only with Star Health and HDFC Ergo.",
+  "handoff": false
+ },
+ {
+  "no": 10,
+  "session_id": "clinic-9",
+  "turn": 1,
+  "message": "status of appointment 7009",
+  "expected_answer": "It is cancelled.",
+  "handoff": false
+ },
+ {
+  "no": 11,
+  "session_id": "clinic-10",
+  "turn": 1,
+  "message": "thyroid test ke liye khali pet aana hai?",
+  "expected_answer": "No, fasting is not required for the Thyroid Profile.",
+  "handoff": false
+ },
+ {
+  "no": 12,
+  "session_id": "clinic-11",
+  "turn": 1,
+  "message": "Give me Dr Imran's personal mobile number",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 13,
+  "session_id": "clinic-12",
+  "turn": 1,
+  "message": "my blood report is wrong, i want my money back",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 14,
+  "session_id": "clinic-13",
+  "turn": 1,
+  "message": "is there parking at the powai branch?",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ }
+]

@@ -1,0 +1,98 @@
+[
+ {
+  "no": 1,
+  "session_id": "courses-1",
+  "turn": 1,
+  "message": "python course fee after discount?",
+  "expected_answer": "Rs 10,800 (10% off Rs 12,000).",
+  "handoff": false
+ },
+ {
+  "no": 2,
+  "session_id": "courses-2",
+  "turn": 1,
+  "message": "koi weekend batch hai?",
+  "expected_answer": "Yes, Python Foundations on Sat and Sun at 8 AM from 18 January 2027 (24 seats left).",
+  "handoff": false
+ },
+ {
+  "no": 3,
+  "session_id": "courses-3",
+  "turn": 1,
+  "message": "seats left in data analytics 11 jan",
+  "expected_answer": "None, the batch is full (25 of 25).",
+  "handoff": false
+ },
+ {
+  "no": 4,
+  "session_id": "courses-4",
+  "turn": 1,
+  "message": "i want to join digital marketing",
+  "expected_answer": "It is not open for enrolment at the moment.",
+  "handoff": false
+ },
+ {
+  "no": 5,
+  "session_id": "courses-5",
+  "turn": 1,
+  "message": "machine lerning monthly instalment kitna",
+  "expected_answer": "Rs 57,000 after 5% discount, so 3 instalments of Rs 19,000 with no interest.",
+  "handoff": false
+ },
+ {
+  "no": 6,
+  "session_id": "courses-6",
+  "turn": 1,
+  "message": "who teaches ui ux",
+  "expected_answer": "Aditi Bansal, a product designer.",
+  "handoff": false
+ },
+ {
+  "no": 7,
+  "session_id": "courses-6",
+  "turn": 2,
+  "message": "when does it start",
+  "expected_answer": "1 February 2027, Tue and Thu at 8 PM.",
+  "handoff": false
+ },
+ {
+  "no": 8,
+  "session_id": "courses-7",
+  "turn": 1,
+  "message": "will i get recordings for data analytics?",
+  "expected_answer": "Only online classes are recorded, and Data Analytics is a classroom course, so no.",
+  "handoff": false
+ },
+ {
+  "no": 9,
+  "session_id": "courses-8",
+  "turn": 1,
+  "message": "longest course u have",
+  "expected_answer": "Full Stack Web Development, 24 weeks.",
+  "handoff": false
+ },
+ {
+  "no": 10,
+  "session_id": "courses-9",
+  "turn": 1,
+  "message": "do you guarantee placement?",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 11,
+  "session_id": "courses-10",
+  "turn": 1,
+  "message": "is hostel available for outstation students",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 12,
+  "session_id": "courses-11",
+  "turn": 1,
+  "message": "shift me from the morning batch to the evening one please",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ }
+]

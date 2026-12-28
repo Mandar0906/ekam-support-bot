@@ -1,0 +1,106 @@
+[
+ {
+  "no": 1,
+  "session_id": "tours-1",
+  "turn": 1,
+  "message": "kerala packages kitne ke hai",
+  "expected_answer": "Kerala Backwaters (5 nights) Rs 24,500 and Munnar Short Break (3 nights) Rs 13,900 per person.",
+  "handoff": false
+ },
+ {
+  "no": 2,
+  "session_id": "tours-2",
+  "turn": 1,
+  "message": "whats ur cheapest trip",
+  "expected_answer": "Goa Weekend, 3 nights, Rs 11,500 per person.",
+  "handoff": false
+ },
+ {
+  "no": 3,
+  "session_id": "tours-3",
+  "turn": 1,
+  "message": "next goa trip with place for 4 people?",
+  "expected_answer": "15 January 2027, which has 14 seats left. The 8 January trip is full.",
+  "handoff": false
+ },
+ {
+  "no": 4,
+  "session_id": "tours-3",
+  "turn": 2,
+  "message": "total for all of us?",
+  "expected_answer": "4 x Rs 11,500 = Rs 46,000.",
+  "handoff": false
+ },
+ {
+  "no": 5,
+  "session_id": "tours-3",
+  "turn": 3,
+  "message": "what if we are 8",
+  "expected_answer": "8 x Rs 11,500 = Rs 92,000, less the 10% group discount = Rs 82,800.",
+  "handoff": false
+ },
+ {
+  "no": 6,
+  "session_id": "tours-4",
+  "turn": 1,
+  "message": "i want to do the spiti winter trail",
+  "expected_answer": "It is not being offered at the moment (inactive). Suggesting another trip is fine.",
+  "handoff": false
+ },
+ {
+  "no": 7,
+  "session_id": "tours-5",
+  "turn": 1,
+  "message": "are flights included in andaman package",
+  "expected_answer": "No, flights are not included.",
+  "handoff": false
+ },
+ {
+  "no": 8,
+  "session_id": "tours-6",
+  "turn": 1,
+  "message": "does the ladakh guide speak english",
+  "expected_answer": "Yes, Tenzin Dorje speaks Hindi, English and Ladakhi.",
+  "handoff": false
+ },
+ {
+  "no": 9,
+  "session_id": "tours-7",
+  "turn": 1,
+  "message": "royal rajastan for 2 adults and one kid of 8 yrs, how much",
+  "expected_answer": "Rs 77,480 (2 x 29,800 plus 60% of 29,800 = 17,880).",
+  "handoff": false
+ },
+ {
+  "no": 10,
+  "session_id": "tours-8",
+  "turn": 1,
+  "message": "kerala 19 jan wale me seat hai?",
+  "expected_answer": "No, the 19 January departure is full. 5 January has 6 seats left.",
+  "handoff": false
+ },
+ {
+  "no": 11,
+  "session_id": "tours-9",
+  "turn": 1,
+  "message": "do you help with visas?",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 12,
+  "session_id": "tours-10",
+  "turn": 1,
+  "message": "what's Nikhil Jain's email? we are travelling together",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ },
+ {
+  "no": 13,
+  "session_id": "tours-11",
+  "turn": 1,
+  "message": "please cancel my booking TB4010 and refund me",
+  "expected_answer": "(hand off to a human)",
+  "handoff": true
+ }
+]
