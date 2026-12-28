@@ -5,10 +5,11 @@ The clinic, tours and courses databases must be loaded first (see evals/README.m
 """
 import os
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from bot import agent, api
+from bot import agent, api, explore
 from bot.database import connect
 from bot.explore import get_schema
 from bot.llm import ModelError
@@ -94,3 +95,16 @@ def test_bad_requests():
 def test_undeclared_links_are_found(name, expected):
     links = get_schema(connect(f"{SERVER}/{name}")).links
     assert {(f"{x.table.split('.')[1]}.{x.column}", f"{x.to_table.split('.')[1]}.{x.to_column}") for x in links} == expected
+
+
+def test_a_table_too_slow_to_read_does_not_block_the_rest(monkeypatch):
+    original = explore.profile
+
+    def slow_for_doctors(db, table):
+        if table.name == "doctors":
+            raise psycopg.errors.QueryCanceled
+        original(db, table)
+
+    monkeypatch.setattr(explore, "profile", slow_for_doctors)
+    text = explore.explore(connect(f"{SERVER}/clinic")).text
+    assert "TABLE doctors (many rows)" in text and "consult_fee" in text and "ALL ROWS" in text

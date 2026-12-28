@@ -52,7 +52,7 @@ class Table:
     schema: str
     name: str
     comment: str = ""
-    rows: int = 0
+    rows: int | None = None   # None when the table was too slow to count
     columns: dict[str, Column] = field(default_factory=dict)
     sample: str = ""
 
@@ -245,8 +245,8 @@ def find_links(db: Database, tables: dict[str, Table]) -> list[Link]:
     undeclared = [(name, column) for name, table in tables.items() for column in table.columns.values()
                   if (name, column.name) not in linked and column.distinct
                   and type_family(column) in ("text", "integer", "uuid")]
-    guesses = in_parallel(lambda item: guess_links(db, tables, *item), undeclared)
-    return links + [link for guess in guesses for link in guess]
+    guesses = in_parallel(lambda item: try_to(guess_links, db, tables, *item), undeclared)
+    return links + [link for guess in guesses for link in guess or []]
 
 
 def guess_links(db: Database, tables: dict[str, Table], name: str, column: Column) -> list[Link]:
@@ -287,10 +287,10 @@ def values_exist(db, table, column, target_table, target) -> bool:
 def describe(tables: dict[str, Table], links: list[Link]) -> str:
     blocks = []
     for name, table in tables.items():
-        lines = [f"TABLE {table.label} ({table.rows} rows)" + (f" -- {table.comment}" if table.comment else "")]
+        lines = [f"TABLE {table.label} ({'many' if table.rows is None else table.rows} rows)" + (f" -- {table.comment}" if table.comment else "")]
         for column in table.columns.values():
             facts = [column.type]
-            if column.is_key and table.rows > 1:
+            if column.is_key and table.rows != 1:
                 facts.append("unique")
             if column.nulls:
                 facts.append(f"{column.nulls} empty")
@@ -300,7 +300,7 @@ def describe(tables: dict[str, Table], links: list[Link]) -> str:
                 facts.append(column.hint)
             if column.comment:
                 facts.append(column.comment)
-            if table.rows > SMALL_TABLE_ROWS and column.values:
+            if column.values and (table.rows is None or table.rows > SMALL_TABLE_ROWS):
                 shown = column.values if column.lists_all_values else column.values[:4]
                 quoted = ", ".join(repr(v[:60]) for v in shown)
                 facts.append(("all values: " if column.lists_all_values else "examples: ") + quoted)
@@ -309,7 +309,7 @@ def describe(tables: dict[str, Table], links: list[Link]) -> str:
                     facts.append(f"-> {tables[link.to_table].label}.{quote(link.to_column)}")
             lines.append(f"  {quote(column.name)}: " + "; ".join(facts))
         if table.sample:
-            heading = "ALL ROWS" if table.rows <= SMALL_TABLE_ROWS else "example rows only"
+            heading = "ALL ROWS" if (table.rows or 0) <= SMALL_TABLE_ROWS else "example rows only"
             lines.append(f"  {heading} ({' | '.join(table.columns)}):")
             lines += ["    " + row for row in table.sample.split("\n")]
         blocks.append("\n".join(lines))
@@ -322,15 +322,23 @@ def in_parallel(work, items) -> list:
         return list(pool.map(work, items))
 
 
+def try_to(work, *args):
+    """One huge or locked table must not make the whole database unusable. Its columns are still described."""
+    try:
+        return work(*args)
+    except psycopg.errors.QueryCanceled:   # hit the statement timeout
+        return None
+
+
 def explore(db: Database) -> Schema:
     tables = read_tables(db)
-    in_parallel(lambda table: profile(db, table), tables.values())
+    in_parallel(lambda table: try_to(profile, db, table), tables.values())
     links = [link for link in find_links(db, tables) if link.table in tables and link.to_table in tables]
     index = [(value, f"{table.label}.{quote(column.name)}")
              for table in tables.values() for column in table.columns.values()
              if column.is_text and not column.hint
              for value in column.values if 1 < len(value) <= 80]
-    full_rows = "\n".join(t.sample for t in tables.values() if t.rows <= SMALL_TABLE_ROWS)
+    full_rows = "\n".join(t.sample for t in tables.values() if (t.rows or 0) <= SMALL_TABLE_ROWS)
     return Schema(tables, links, index, describe(tables, links), full_rows, time.time())
 
 
