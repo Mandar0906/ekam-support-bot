@@ -85,7 +85,7 @@ class Database:
             raise ValueError("The connection string needs a host name.")
         # Neon and similar hosts route by an "endpoint=..." option; keep that one, drop the rest.
         params.update({"options": o for o in (given.get("options") or "").split() if o.startswith("endpoint=")})
-        self.pool = ConnectionPool(make_conninfo(**params, connect_timeout=10), min_size=0, max_size=5,
+        self.pool = ConnectionPool(make_conninfo(**params, connect_timeout=10), min_size=0, max_size=config.DB_CONNECTIONS,
                                    max_idle=60, timeout=15, configure=self._configure, open=True)
 
     @staticmethod

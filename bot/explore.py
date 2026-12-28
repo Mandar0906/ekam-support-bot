@@ -7,8 +7,11 @@ index of real values used to match misspelt words.
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+import psycopg
+import psycopg_pool
 from psycopg import sql
 from rapidfuzz import fuzz, process, utils
 
@@ -235,13 +238,11 @@ def type_family(column: Column) -> str:
 def find_links(db: Database, tables: dict[str, Table]) -> list[Link]:
     links = [Link(f"{r[0]}.{r[1]}", r[2], f"{r[3]}.{r[4]}", r[5], True) for r in db.fetch(FOREIGN_KEYS).rows]
     linked = {(link.table, link.column) for link in links}
-    for name, table in tables.items():
-        for column in table.columns.values():
-            if (name, column.name) in linked or not column.distinct or type_family(column) not in ("text", "integer", "uuid"):
-                continue
-            for link in guess_links(db, tables, name, column):
-                links.append(link)
-    return links
+    undeclared = [(name, column) for name, table in tables.items() for column in table.columns.values()
+                  if (name, column.name) not in linked and column.distinct
+                  and type_family(column) in ("text", "integer", "uuid")]
+    guesses = in_parallel(lambda item: guess_links(db, tables, *item), undeclared)
+    return links + [link for guess in guesses for link in guess]
 
 
 def guess_links(db: Database, tables: dict[str, Table], name: str, column: Column) -> list[Link]:
@@ -311,10 +312,15 @@ def describe(tables: dict[str, Table], links: list[Link]) -> str:
     return "\n\n".join(blocks)
 
 
+def in_parallel(work, items) -> list:
+    """Results in the original order. A distant database costs a network round trip per query, so do not queue them."""
+    with ThreadPoolExecutor(config.DB_CONNECTIONS) as pool:
+        return list(pool.map(work, items))
+
+
 def explore(db: Database) -> Schema:
     tables = read_tables(db)
-    for table in tables.values():
-        profile(db, table)
+    in_parallel(lambda table: profile(db, table), tables.values())
     links = [link for link in find_links(db, tables) if link.table in tables and link.to_table in tables]
     index = [(value, f"{table.label}.{quote(column.name)}")
              for table in tables.values() for column in table.columns.values()
@@ -330,11 +336,21 @@ _guard = threading.Lock()
 
 
 def get_schema(db: Database) -> Schema:
-    """Explore a database once, then reuse the result until it goes stale."""
+    """Explore a database once, then reuse the result. A stale one is refreshed without making a customer wait."""
     with _guard:
         lock = _locks.setdefault(db, threading.Lock())
     with lock:
         schema = _schemas.get(db)
-        if not schema or time.time() - schema.explored_at > config.SCHEMA_TTL:
+        if not schema:
             schema = _schemas[db] = explore(db)
+        elif time.time() - schema.explored_at > config.SCHEMA_TTL:
+            schema.explored_at = time.time()   # so that only one refresh starts
+            threading.Thread(target=_refresh, args=(db,), daemon=True).start()
         return schema
+
+
+def _refresh(db: Database) -> None:
+    try:
+        _schemas[db] = explore(db)
+    except (psycopg.Error, psycopg_pool.PoolTimeout):
+        pass   # keep the previous description and try again after the next SCHEMA_TTL
