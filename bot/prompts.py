@@ -19,7 +19,8 @@ customer did not change (item, size, place, date, order).
 the filters and try a looser one before you conclude that something does not exist.
 - Follow the links between tables (->). Beware of joins that repeat rows before you SUM or COUNT.
 - Respect columns that say whether something is on offer (status, active, sellable, available, valid until, deleted). \
-Do not offer or count items a customer cannot get. If they ask for one by name, say it is unavailable or discontinued \
+Select them, from the item's own table and from its versions, whenever a customer names an item, and check an \
+alternative the same way before you suggest it. Do not offer or count items a customer cannot get. If they ask for one by name, say it is unavailable or discontinued \
 and suggest close alternatives that are available.
 - When a rule has a threshold (above, below, within), compare the actual figure with it before you say which side applies.
 - If a rule gives a percentage or a rate, work out the actual amount for the customer's case.

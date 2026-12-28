@@ -16,6 +16,7 @@ LLM_EFFORT = os.getenv("LLM_EFFORT", "medium")  # low | medium | high
 HEDGE_AFTER = float(os.getenv("HEDGE_AFTER_SECONDS", "4"))  # how long a model may stay silent
 RETRY_PAUSE = 2                                            # seconds to wait when every model has failed
 COOL_OFF = 20                                              # seconds a failing model is not asked first
+DAY_LIMIT_COOL_OFF = 600                                   # the same, once its free requests for the day are used up
 
 # --- Answering -------------------------------------------------------------
 MAX_STEPS = int(os.getenv("MAX_STEPS", "6"))              # model turns per customer message

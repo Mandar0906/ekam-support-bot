@@ -52,22 +52,22 @@ def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) 
                 running[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
             done, _ = wait(running, min(remaining, config.HEDGE_AFTER), FIRST_COMPLETED)
             if not done:
-                _rest(model)
+                _rest(model, config.COOL_OFF)
             for call in done:
                 model = running.pop(call)
                 try:
                     return call.result()
                 except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as failure:
                     error = type(failure).__name__   # the message could contain customer data, so keep only the type
-                    _rest(model)
+                    _rest(model, config.DAY_LIMIT_COOL_OFF if "PerDay" in str(failure) else config.COOL_OFF)
     finally:
         pool.shutdown(wait=False)
     raise ModelError(f"Model call failed: {error}")
 
 
 def busy() -> bool:
-    """True while some model is over its limit or struggling, so optional calls are best skipped."""
-    return any(until > time.monotonic() for until in _resting_until.values())
+    """True while two or more models are over their limit or struggling, so optional calls are best skipped."""
+    return sum(until > time.monotonic() for until in _resting_until.values()) >= 2
 
 
 def _in_order() -> list[str]:
@@ -77,8 +77,8 @@ def _in_order() -> list[str]:
 _resting_until: dict[str, float] = {}
 
 
-def _rest(model: str) -> None:
-    _resting_until[model] = time.monotonic() + config.COOL_OFF
+def _rest(model: str, seconds: float) -> None:
+    _resting_until[model] = time.monotonic() + seconds
 
 
 def _ask_once(model, system, messages, timeout, schema) -> dict:

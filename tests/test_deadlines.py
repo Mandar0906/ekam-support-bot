@@ -52,6 +52,17 @@ def test_a_silent_backup_does_not_stop_the_main_model_being_asked_again(model):
     assert llm.ask("", [], timeout=5)["reply"] == "Hi" and time.monotonic() - started < 1
 
 
+def test_a_model_out_of_daily_requests_rests_for_longer(model):
+    def behave(name):
+        if name == "main":
+            raise ValueError("quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+        return FORM
+
+    model(behave)
+    llm.ask("", [], timeout=5)
+    assert llm._resting_until["main"] - time.monotonic() > config.COOL_OFF
+
+
 def test_models_that_refuse_are_asked_again_after_a_pause(model):
     outcomes = ["", "", "", FORM]
     model(lambda name: outcomes.pop(0))
