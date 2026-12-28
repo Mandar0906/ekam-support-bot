@@ -9,27 +9,53 @@ from bot.database import Result
 FORM = '{"reasoning": "", "action": "answer", "queries": [], "search_phrases": [], "reply": "Hi"}'
 
 
-def test_failed_model_calls_share_one_time_limit(monkeypatch):
-    given = []
+@pytest.fixture
+def model(monkeypatch):
+    """Replace the provider with `behave(model_name)`. Returns the list of models that were asked."""
+    def install(behave, main="main", backup="backup", hedge=0.3):
+        asked = []
 
-    def slow_failure(model, system, messages, timeout, schema):
-        given.append(timeout)
-        time.sleep(0.3)
-        raise ValueError
+        def call(name, *_):
+            asked.append(name)
+            return behave(name)
 
-    monkeypatch.setattr(llm, "_ask_openai_style", slow_failure)
-    monkeypatch.setattr(llm, "_ask_anthropic", slow_failure)
+        for provider in ("_ask_openai_style", "_ask_anthropic"):
+            monkeypatch.setattr(llm, provider, call)
+        for setting, value in {"LLM_MODEL": main, "LLM_BACKUP_MODEL": backup, "HEDGE_AFTER": hedge}.items():
+            monkeypatch.setattr(config, setting, value)
+        monkeypatch.setattr(llm, "_resting_until", {})
+        return asked
+    return install
+
+
+def test_silent_models_never_pass_the_time_limit(model):
+    asked = model(lambda name: time.sleep(3))
     started = time.monotonic()
     with pytest.raises(llm.ModelError):
-        llm.ask("", [], timeout=2.5)
-    assert time.monotonic() - started < 3 and given == sorted(given, reverse=True) and len(given) == 2
+        llm.ask("", [], timeout=1.5)
+    assert time.monotonic() - started < 2 and asked[:2] == ["main", "backup"]
 
 
-def test_one_failed_model_call_is_retried(monkeypatch):
+def test_backup_answers_when_the_main_model_is_slow_and_goes_first_next_time(model):
+    asked = model(lambda name: time.sleep(2) or FORM if name == "main" else FORM)
+    started = time.monotonic()
+    assert llm.ask("", [], timeout=5)["reply"] == "Hi"
+    assert time.monotonic() - started < 1
+    llm.ask("", [], timeout=5)
+    assert asked == ["main", "backup", "backup"]
+
+
+def test_models_that_refuse_are_asked_again_after_a_pause(model, monkeypatch):
+    monkeypatch.setattr(config, "RETRY_PAUSE", 0.2)
+    outcomes = ["", "", "", FORM]
+    model(lambda name: outcomes.pop(0))
+    assert llm.ask("", [], timeout=5)["reply"] == "Hi"
+
+
+def test_one_unusable_answer_is_retried_without_a_backup(model):
     outcomes = ["not json", FORM]
-    for name in ("_ask_openai_style", "_ask_anthropic"):
-        monkeypatch.setattr(llm, name, lambda *_: outcomes.pop(0))
-    assert llm.ask("", [], timeout=10)["reply"] == "Hi"
+    model(lambda name: outcomes.pop(0), backup="")
+    assert llm.ask("", [], timeout=5)["reply"] == "Hi"
 
 
 def test_slow_query_does_not_hold_up_the_others():

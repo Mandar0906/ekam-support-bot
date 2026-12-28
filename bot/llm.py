@@ -5,6 +5,7 @@ which keeps the loop identical for every provider.
 """
 import json
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import anthropic
 import openai
@@ -33,26 +34,55 @@ class ModelError(RuntimeError):
 def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) -> dict:
     """Ask for a filled-in form, within `timeout` seconds in total.
 
-    A failed call is retried on the backup model if there is one, otherwise on the same model. The SDKs' own
-    retries are off, because each one would start the full timeout again and miss the 30 second limit.
+    If the main model fails, or has said nothing after HEDGE_AFTER seconds, the backup model is asked as well
+    and the first usable form wins. A model that let us down is not asked first again for COOL_OFF seconds,
+    so that a busy provider costs one customer a short wait and not every step of every conversation.
     """
     deadline = time.monotonic() + timeout
-    call = _ask_anthropic if config.LLM_PROVIDER == "anthropic" else _ask_openai_style
-    backup = config.LLM_BACKUP_MODEL or config.LLM_MODEL
-    error = None
-    for attempt, model in enumerate((config.LLM_MODEL, backup, backup)):
-        time.sleep(min(attempt, max(0, deadline - time.monotonic())))
-        remaining = deadline - time.monotonic()
-        if remaining < 1:
-            break
-        try:
-            form = json.loads(call(model, system, messages, remaining, schema))
-            if all(name in form for name in schema["required"]):
-                return form
-            error = "incomplete form"
-        except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as failure:
-            error = type(failure).__name__  # the message could contain customer data, so keep only the type
+    main, backup = config.LLM_MODEL, config.LLM_BACKUP_MODEL or config.LLM_MODEL
+    if _resting_until.get(main, 0) > time.monotonic():
+        main, backup = backup, main
+    waiting_line, running, error = [main, backup], {}, "timeout"
+    pool = ThreadPoolExecutor(20)   # calls that lose the race finish unseen; each has its own timeout
+    try:
+        while (remaining := deadline - time.monotonic()) > 0.5:
+            if not running and not waiting_line:   # both failed at once: busy or rate limited, so pause and try again
+                time.sleep(min(config.RETRY_PAUSE, remaining))
+                waiting_line = [main, backup]
+                continue
+            if waiting_line:
+                model = waiting_line.pop(0)
+                running[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
+            done, _ = wait(running, min(remaining, config.HEDGE_AFTER) if waiting_line else remaining, FIRST_COMPLETED)
+            if not done:
+                _rest(main)
+            for call in done:
+                model = running.pop(call)
+                try:
+                    return call.result()
+                except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as failure:
+                    # The message could contain customer data, so keep only the type.
+                    error = type(failure).__name__
+                    _rest(model)
+    finally:
+        pool.shutdown(wait=False)
     raise ModelError(f"Model call failed: {error}")
+
+
+_resting_until: dict[str, float] = {}
+
+
+def _rest(model: str) -> None:
+    if config.LLM_BACKUP_MODEL:
+        _resting_until[model] = time.monotonic() + config.COOL_OFF
+
+
+def _ask_once(model, system, messages, timeout, schema) -> dict:
+    call = _ask_anthropic if config.LLM_PROVIDER == "anthropic" else _ask_openai_style
+    form = json.loads(call(model, system, messages, timeout, schema))
+    if not all(name in form for name in schema["required"]):
+        raise ValueError("incomplete form")
+    return form
 
 
 _clients: dict = {}
