@@ -191,3 +191,11 @@ def test_plus_separates_two_items():
     tests = Result(["name", "price"], [("Lipid Profile", 800), ("Vitamin D", 1400)])
     assert check("Lipid Profile Rs 800 plus Vitamin D Rs 1,400.", tests) == []
     assert check("Lipid Profile Rs 1,400 plus Vitamin D Rs 800.", tests)
+
+
+def test_swaps_are_caught_in_replies_in_an_indian_script():
+    assert check("Dr Asha Nair यांची फी Rs 900 आहे आणि Dr Ravi Menon यांची Rs 600 आहे.", SLOTS) == []
+    assert check("Dr Asha Nair यांची फी Rs 600 आहे आणि Dr Ravi Menon यांची Rs 900 आहे.", SLOTS)
+    assert check("Dr Asha Nair की फीस Rs 600 है और Dr Ravi Menon की Rs 900 है.", SLOTS)
+    assert check("Dr Asha Nair chi fee Rs 600 ani Dr Ravi Menon chi Rs 900.", SLOTS)
+    assert check("Dr Neha Rao यांची फी Rs 900 आहे.", SLOTS)

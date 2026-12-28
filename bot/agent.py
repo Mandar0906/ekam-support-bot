@@ -18,7 +18,7 @@ from rapidfuzz import fuzz
 from . import config, prompts
 from .database import Database, Result, UnsafeQuery
 from .explore import Schema, get_schema, words
-from .grounding import Evidence, figures_in, meanings_in, problems, same_word, words_in
+from .grounding import INDIAN_SCRIPT, Evidence, figures_in, meanings_in, problems, same_word, words_in
 from .llm import ModelError, ask, can_afford_extra
 
 log = logging.getLogger("bot")
@@ -106,7 +106,8 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             turn.needs_review = True
         else:
             ready = Reply(plain_text(step["reply"]), False)
-            doubtful = turn.needs_review or turn.guesses or skips_a_figure(step["reply"], turn)
+            doubtful = turn.needs_review or turn.guesses or skips_a_figure(step["reply"], turn) \
+                or INDIAN_SCRIPT.search(step["reply"])
             if reviewed or not (doubtful or can_afford_extra()):
                 break
             feedback, reviewed = prompts.REVIEW, True

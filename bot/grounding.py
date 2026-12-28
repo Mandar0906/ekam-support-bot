@@ -152,7 +152,8 @@ class Evidence:
 
 # A new clause starts here. "Rs. 500" and "Dr. Rao" do not end a sentence.
 BREAK = re.compile(r"(?<!\brs)(?<!\bdr)(?<!\bmr)(?<!\bno)[,;.!?:](?=\s|$)|\n|\s(?:while|whereas|but|lekin|jabki)\s|"
-                   r"\s(?P<joins>and|aur|or|ya|plus)\s", re.I)
+                   r"\s(?P<joins>and|aur|or|ya|plus|ani|और|आणि)\s", re.I)
+INDIAN_SCRIPT = re.compile(r"[\u0600-\u06ff\u0900-\u0dff]")   # names written in these cannot be compared with stored ones
 CAPITALISED = re.compile(r"[A-Z][^\W\d_]*(?:'s)?")
 NOT_NAMES = set("""i am pm rs inr dr mr mrs ms ok ist faq sorry yes no monday tuesday wednesday thursday friday saturday sunday
 mon tue tues wed thu thurs fri sat sun january february march april june july august september october november december indian india

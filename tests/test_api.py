@@ -99,6 +99,13 @@ def test_a_checked_draft_is_sent_when_its_review_cannot_run(monkeypatch):
     assert say("kavya rao fees", "h2")["handoff"] is False
 
 
+def test_a_reply_in_an_indian_script_is_always_reviewed(monkeypatch):
+    monkeypatch.setattr(agent, "can_afford_extra", lambda: False)
+    marathi = {"action": "answer", "reply": "Dr Kavya Rao यांची फी Rs 900 आहे."}
+    shown = script(monkeypatch, FEE, marathi, marathi)
+    assert say("kavya rao fees", "m1")["handoff"] is False and "check your draft" in shown[2]
+
+
 def test_a_figure_the_reply_skips_forces_a_review(monkeypatch):
     monkeypatch.setattr(agent, "can_afford_extra", lambda: False)
     shown = script(monkeypatch, FEE, KAVYA, {"action": "handoff"})
