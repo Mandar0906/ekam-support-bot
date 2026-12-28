@@ -45,6 +45,13 @@ def test_backup_answers_when_the_main_model_is_slow_and_goes_first_next_time(mod
     assert asked == ["main", "backup", "backup"]
 
 
+def test_a_silent_backup_does_not_stop_the_main_model_being_asked_again(model):
+    main_outcomes = ["", FORM]
+    model(lambda name: main_outcomes.pop(0) if name == "main" else time.sleep(3))
+    started = time.monotonic()
+    assert llm.ask("", [], timeout=5)["reply"] == "Hi" and time.monotonic() - started < 1
+
+
 def test_models_that_refuse_are_asked_again_after_a_pause(model):
     outcomes = ["", "", "", FORM]
     model(lambda name: outcomes.pop(0))

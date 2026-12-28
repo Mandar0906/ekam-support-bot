@@ -43,14 +43,14 @@ def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) 
     pool = ThreadPoolExecutor(20)   # calls that lose the race finish unseen; each has its own timeout
     try:
         while (remaining := deadline - time.monotonic()) > 0.5:
-            if not running and not waiting_line:   # every model refused: rate limited or busy, so pause and try again
-                time.sleep(min(config.RETRY_PAUSE, remaining))
-                waiting_line = _in_order()
-                continue
+            if not waiting_line:   # everyone has been asked, so go round again, leaving out calls still in progress
+                if not running:    # every model refused: rate limited or busy, so pause first
+                    time.sleep(min(config.RETRY_PAUSE, remaining))
+                waiting_line = [m for m in _in_order() if m not in running.values()]
             if waiting_line:
                 model = waiting_line.pop(0)
                 running[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
-            done, _ = wait(running, min(remaining, config.HEDGE_AFTER) if waiting_line else remaining, FIRST_COMPLETED)
+            done, _ = wait(running, min(remaining, config.HEDGE_AFTER), FIRST_COMPLETED)
             if not done:
                 _rest(model)
             for call in done:

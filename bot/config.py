@@ -13,7 +13,7 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER") or next(
 LLM_API_KEY = os.getenv(KEY_NAMES[LLM_PROVIDER], "")
 MODELS = [m.strip() for m in (os.getenv("LLM_MODELS") or DEFAULT_MODELS[LLM_PROVIDER]).split(",") if m.strip()]
 LLM_EFFORT = os.getenv("LLM_EFFORT", "medium")  # low | medium | high
-HEDGE_AFTER = float(os.getenv("HEDGE_AFTER_SECONDS", "7"))  # how long a model may stay silent
+HEDGE_AFTER = float(os.getenv("HEDGE_AFTER_SECONDS", "4"))  # how long a model may stay silent
 RETRY_PAUSE = 2                                            # seconds to wait when every model has failed
 COOL_OFF = 20                                              # seconds a failing model is not asked first
 
