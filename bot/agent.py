@@ -17,7 +17,7 @@ from . import config, prompts
 from .database import Database, UnsafeQuery
 from .explore import Schema, get_schema
 from .grounding import unsupported
-from .llm import ModelError, ask
+from .llm import ModelError, ask, busy
 
 log = logging.getLogger("bot")
 FILLER = set("""a an and are at be by can do does for from have hai how i in is it ka ke ki kya ko me mein much my of on
@@ -65,7 +65,7 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
     messages = [{"role": "user", "content": opening(schema, session, turn.message)}]
     reviewed = False
 
-    for _ in range(config.MAX_STEPS):
+    for steps_left in reversed(range(config.MAX_STEPS)):
         remaining = deadline - time.monotonic()
         if remaining < 2:
             break
@@ -80,11 +80,14 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             figures = unsupported(step["reply"], evidence(schema, session, turn))
             if figures:
                 feedback = prompts.NOT_GROUNDED.format(figures=", ".join(figures))
-            elif config.REVIEW and not reviewed and turn.queries and deadline - time.monotonic() > 10:
+            elif config.REVIEW and not reviewed and turn.queries and not busy() \
+                    and deadline - time.monotonic() > 10:
                 reviewed = True
                 feedback = prompts.REVIEW
             else:
                 return Reply(plain_text(step["reply"]), False)
+        if steps_left == 1 or deadline - time.monotonic() < 8:
+            feedback += prompts.LAST_STEP
         messages.append({"role": "user", "content": feedback})
 
     log.warning("handing off: no checked answer in time")

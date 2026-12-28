@@ -12,7 +12,7 @@ FORM = '{"reasoning": "", "action": "answer", "queries": [], "search_phrases": [
 @pytest.fixture
 def model(monkeypatch):
     """Replace the provider with `behave(model_name)`. Returns the list of models that were asked."""
-    def install(behave, main="main", backup="backup", hedge=0.3):
+    def install(behave, models=("main", "backup"), hedge=0.3):
         asked = []
 
         def call(name, *_):
@@ -21,7 +21,7 @@ def model(monkeypatch):
 
         for provider in ("_ask_openai_style", "_ask_anthropic"):
             monkeypatch.setattr(llm, provider, call)
-        for setting, value in {"LLM_MODEL": main, "LLM_BACKUP_MODEL": backup, "HEDGE_AFTER": hedge}.items():
+        for setting, value in {"MODELS": models, "HEDGE_AFTER": hedge, "RETRY_PAUSE": 0.2}.items():
             monkeypatch.setattr(config, setting, value)
         monkeypatch.setattr(llm, "_resting_until", {})
         return asked
@@ -45,8 +45,7 @@ def test_backup_answers_when_the_main_model_is_slow_and_goes_first_next_time(mod
     assert asked == ["main", "backup", "backup"]
 
 
-def test_models_that_refuse_are_asked_again_after_a_pause(model, monkeypatch):
-    monkeypatch.setattr(config, "RETRY_PAUSE", 0.2)
+def test_models_that_refuse_are_asked_again_after_a_pause(model):
     outcomes = ["", "", "", FORM]
     model(lambda name: outcomes.pop(0))
     assert llm.ask("", [], timeout=5)["reply"] == "Hi"
@@ -54,7 +53,7 @@ def test_models_that_refuse_are_asked_again_after_a_pause(model, monkeypatch):
 
 def test_one_unusable_answer_is_retried_without_a_backup(model):
     outcomes = ["not json", FORM]
-    model(lambda name: outcomes.pop(0), backup="")
+    model(lambda name: outcomes.pop(0), models=["only"])
     assert llm.ask("", [], timeout=5)["reply"] == "Hi"
 
 

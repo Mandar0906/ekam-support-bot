@@ -2,7 +2,7 @@ services:
   - type: web
     name: any-database-support-bot
     runtime: docker
-    plan: starter          # the free plan sleeps, which would time out the first messages
+    plan: free             # sleeps after 15 idle minutes, so an uptime monitor must call /health every 5
     region: singapore
     healthCheckPath: /health
     autoDeploy: true       # every push goes live, so do not push after the code freeze

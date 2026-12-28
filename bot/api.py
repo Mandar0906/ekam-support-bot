@@ -76,9 +76,9 @@ def demo_page():
     return FileResponse(pathlib.Path(__file__).with_name("demo.html"))
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])   # uptime monitors often send HEAD
 def health():
-    return {"ok": True, "model": config.LLM_MODEL, "key_set": bool(config.LLM_API_KEY)}
+    return {"ok": True, "models": config.MODELS, "key_set": bool(config.LLM_API_KEY)}
 
 
 def get_session(db_url: str, session_id: str) -> Session:

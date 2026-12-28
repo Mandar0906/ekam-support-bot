@@ -32,9 +32,13 @@ WRITING THE REPLY
 - Give the answer in the first sentence: the specific price, name, date, or a yes or no. Never reply vaguely.
 - If several versions match (sizes, colours, plans), list each with its own value instead of asking which one. Mention \
 a current discount next to the original price. If there are more than about 8, give the total and the best few.
-- If the answer is no, or something is out of stock, say so and give the closest real alternative.
+- If the answer is no, or something is out of stock, say so and give the closest real alternative: the same thing at \
+another place, date or time first, then something similar. Look the alternatives up together with the question.
+- When asked where, when or in what version something is available, list every option with its quantity if there is one.
+- For a record such as an order or booking, give its status and the dates, amounts or place that explain it.
 - Ask a question back only when nothing useful can be said without it, such as an order number that was never given.
 - Reply in the customer's language and script (Hinglish gets Hinglish). Keep names, prices and codes as stored.
+- Write times as 10:30 AM, dates as 5 January 2027, and amounts with commas as in Rs 1,08,299, whatever format is stored.
 - Plain text only: no markdown, no bullet symbols, no emojis. Usually 1 to 3 sentences, and always under 900 characters.
 - Use the currency that the data shows. If it shows none and the business is in India, use Rs.
 - Never mention databases, tables, queries, or internal ids the customer would not know.
@@ -79,5 +83,9 @@ If the draft is right, return the same answer again. Otherwise correct it, or do
 NOT_GROUNDED = """\
 Not sent. These figures in your reply are not in any result: {figures}. Do not guess. \
 Run a query that returns or calculates them, or leave them out, or hand off."""
+
+LAST_STEP = """
+
+No more lookups are possible. Choose "answer", using only the results above, or "handoff" if they do not answer the question."""
 
 HANDOFF_REPLY = "I don't have a confirmed answer for that, so I'm passing this to a team member who will help you shortly."

@@ -34,47 +34,51 @@ class ModelError(RuntimeError):
 def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) -> dict:
     """Ask for a filled-in form, within `timeout` seconds in total.
 
-    If the main model fails, or has said nothing after HEDGE_AFTER seconds, the backup model is asked as well
-    and the first usable form wins. A model that let us down is not asked first again for COOL_OFF seconds,
-    so that a busy provider costs one customer a short wait and not every step of every conversation.
+    Models are tried in the order of config.MODELS. When one fails, or says nothing for HEDGE_AFTER seconds, the
+    next is asked as well and the first usable form wins. A model that let us down goes to the back of the queue
+    for COOL_OFF seconds, so a busy model costs one customer a short wait and not every step of every chat.
     """
     deadline = time.monotonic() + timeout
-    main, backup = config.LLM_MODEL, config.LLM_BACKUP_MODEL or config.LLM_MODEL
-    if _resting_until.get(main, 0) > time.monotonic():
-        main, backup = backup, main
-    waiting_line, running, error = [main, backup], {}, "timeout"
+    waiting_line, running, error = _in_order(), {}, "timeout"
     pool = ThreadPoolExecutor(20)   # calls that lose the race finish unseen; each has its own timeout
     try:
         while (remaining := deadline - time.monotonic()) > 0.5:
-            if not running and not waiting_line:   # both failed at once: busy or rate limited, so pause and try again
+            if not running and not waiting_line:   # every model refused: rate limited or busy, so pause and try again
                 time.sleep(min(config.RETRY_PAUSE, remaining))
-                waiting_line = [main, backup]
+                waiting_line = _in_order()
                 continue
             if waiting_line:
                 model = waiting_line.pop(0)
                 running[pool.submit(_ask_once, model, system, messages, remaining, schema)] = model
             done, _ = wait(running, min(remaining, config.HEDGE_AFTER) if waiting_line else remaining, FIRST_COMPLETED)
             if not done:
-                _rest(main)
+                _rest(model)
             for call in done:
                 model = running.pop(call)
                 try:
                     return call.result()
                 except (anthropic.APIError, openai.OpenAIError, ValueError, TypeError) as failure:
-                    # The message could contain customer data, so keep only the type.
-                    error = type(failure).__name__
+                    error = type(failure).__name__   # the message could contain customer data, so keep only the type
                     _rest(model)
     finally:
         pool.shutdown(wait=False)
     raise ModelError(f"Model call failed: {error}")
 
 
+def busy() -> bool:
+    """True while some model is over its limit or struggling, so optional calls are best skipped."""
+    return any(until > time.monotonic() for until in _resting_until.values())
+
+
+def _in_order() -> list[str]:
+    return sorted(config.MODELS, key=lambda model: _resting_until.get(model, 0) > time.monotonic())
+
+
 _resting_until: dict[str, float] = {}
 
 
 def _rest(model: str) -> None:
-    if config.LLM_BACKUP_MODEL:
-        _resting_until[model] = time.monotonic() + config.COOL_OFF
+    _resting_until[model] = time.monotonic() + config.COOL_OFF
 
 
 def _ask_once(model, system, messages, timeout, schema) -> dict:
