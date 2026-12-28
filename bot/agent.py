@@ -1,7 +1,7 @@
 """Answers one customer message: look things up, draft, check, reply.
 
-    customer message -> [ model step -> lookups ]* -> draft -> number check -> review -> reply
-                                                          any failure or timeout -> human
+    customer message -> [ model step -> lookups ]* -> draft -> check in code -> review by the model -> reply
+                                                          any failure, timeout or skipped check -> human
 """
 import datetime
 import logging
@@ -9,19 +9,29 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
 
 import psycopg
 import psycopg_pool
+from rapidfuzz import fuzz
 
 from . import config, prompts
-from .database import Database, UnsafeQuery
-from .explore import Schema, get_schema
-from .grounding import unsupported
-from .llm import ModelError, ask, busy
+from .database import Database, Result, UnsafeQuery
+from .explore import Schema, get_schema, words
+from .grounding import Evidence, problems, words_in
+from .llm import ModelError, ask
 
 log = logging.getLogger("bot")
-FILLER = set("""a an and are at be by can do does for from have hai how i in is it ka ke ki kya ko me mein much my of on
-or please show tell the there this to u want what when where which who will with you your""".split())
+# Everyday English and Hinglish words that are never worth comparing with stored names.
+FILLER = set("""a an and any are at be by can cost do does for from get give have hi how i in is it me much my need of ok on or
+please price show some tell than thanks that the there this to u ur want what when where which who will with you your
+aap aapka aapke aur bhai bhi chahiye de do hai hain haan hoga hota ho ja jaldi ji ka kab kahan kaise kal karo karna ke ki kitna
+kitne kitni kis kaun konsa kya ko koi le liye mein mera mere mujhe nahi nahin par pe raha rahe se tak wala wale wali woh yeh""".split())
+
+# "Cheapest" and the like must be decided by the database, not by the model reading down a list.
+SUPERLATIVE = re.compile(r"\b(?:cheapest|lowest|highest|longest|shortest|earliest|soonest|oldest|newest|biggest|largest|smallest"
+                         r"|(?:most|least) (?:expensive|costly|experienced|popular|affordable)|sabse|sasta|sasti|saste)\b", re.I)
+RANKED = re.compile(r"\border by\b|\bmin\s*\(|\bmax\s*\(|\brank\s*\(", re.I)
 
 # A reply that admits this is a hand-off, even when the model filed it as an answer.
 NOT_KNOWN = re.compile(r"\b(?:do not|don't|don’t) have (?:any |the |that |this )?(?:information|details)\b", re.I)
@@ -30,9 +40,11 @@ NOT_KNOWN = re.compile(r"\b(?:do not|don't|don’t) have (?:any |the |that |this
 @dataclass
 class Turn:
     message: str
-    reply: str
+    reply: str = ""
+    question: str = ""            # the message as the model understood it, complete with details from earlier turns
     queries: list[str] = field(default_factory=list)
-    results: str = ""
+    results: list[Result] = field(default_factory=list)
+    guesses: dict[str, str] = field(default_factory=dict)   # {word as typed: stored value it resembles}
 
 
 @dataclass
@@ -49,7 +61,7 @@ class Reply:
 
 def respond(db: Database, session: Session, message: str) -> Reply:
     """Answer the message and remember the exchange. Never raises."""
-    turn = Turn(message, "")
+    turn = Turn(message)
     try:
         reply = work_out_reply(db, session, turn, deadline=time.monotonic() + config.TIME_LIMIT)
     except Exception as error:  # whatever went wrong, the customer gets a person rather than an error page
@@ -65,8 +77,8 @@ def respond(db: Database, session: Session, message: str) -> Reply:
 def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) -> Reply:
     schema = get_schema(db)
     system = prompts.SYSTEM.format(schema=schema.text)
-    messages = [{"role": "user", "content": opening(schema, session, turn.message)}]
-    reviewed = False
+    messages = [{"role": "user", "content": opening(schema, session, turn)}]
+    reviewed = False   # whether the model has re-checked the current draft
 
     for steps_left in reversed(range(config.MAX_STEPS)):
         remaining = deadline - time.monotonic()
@@ -74,51 +86,84 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
             break
         step = ask(system, messages, timeout=remaining)
         messages.append({"role": "assistant", "content": as_text(step)})
+        turn.question = step["question"] or turn.question
 
         if step["action"] == "lookup":
-            feedback = look_up(db, schema, step, turn, deadline)
+            feedback, reviewed = look_up(db, schema, step, turn, deadline), False
         elif step["action"] == "handoff" or NOT_KNOWN.search(step["reply"]):
             return handoff(step["reply"])
+        elif wrong := faults(step["reply"], schema, session, turn):
+            feedback, reviewed = prompts.NOT_SUPPORTED.format(problems="\n".join(f"- {fault}" for fault in wrong)), False
+        elif not reviewed:
+            feedback, reviewed = prompts.REVIEW, True
         else:
-            figures = unsupported(step["reply"], evidence(schema, session, turn))
-            if figures:
-                feedback = prompts.NOT_GROUNDED.format(figures=", ".join(figures))
-            elif config.REVIEW and not reviewed and turn.queries and not busy() \
-                    and deadline - time.monotonic() > 10:
-                reviewed = True
-                feedback = prompts.REVIEW
-            else:
-                return Reply(plain_text(step["reply"]), False)
-        if steps_left == 1 or deadline - time.monotonic() < 8:
-            feedback += prompts.LAST_STEP
+            return Reply(plain_text(step["reply"]), False)   # the only way out with an answer: both checks passed
+
+        if steps_left <= 2 or deadline - time.monotonic() < 9:
+            feedback += prompts.LAST_STEP   # leaves room for a draft and its review
         messages.append({"role": "user", "content": feedback})
 
     log.warning("handing off: no checked answer in time")
     return handoff()
 
 
-def opening(schema: Schema, session: Session, message: str) -> str:
+def faults(reply: str, schema: Schema, session: Session, turn: Turn) -> list[str]:
+    """Everything that plain code can find wrong with a draft."""
+    past = session.turns
+    customer_text = " ".join([turn.message, *(t.message for t in past)])
+    names = words_in(" ".join([*turn.guesses.values(), *(value for t in past for value in t.guesses.values())]))
+    background = [*schema.full_tables, *(table for t in past for table in t.results)]
+    found = problems(reply, Evidence(turn.results, background, customer_text, schema.words | names))
+
+    asked_with_sql = " ".join(turn.queries).lower()
+    for typed, value in turn.guesses.items():
+        meant = closest_word(typed, value)
+        if meant in words_in(asked_with_sql) and meant not in words_in(reply):
+            found.append(f"the customer wrote '{typed}' and you took it to mean '{value}'. Name '{value}' in the reply, so they can tell")
+    if SUPERLATIVE.search(turn.message) and not RANKED.search(asked_with_sql):
+        found.append("cheapest, longest and so on must come from a query with ORDER BY, MIN or MAX")
+    return found
+
+
+def opening(schema: Schema, session: Session, turn: Turn) -> str:
     """The first thing the model reads: earlier turns, likely matches, and the new message."""
     history = ""
     if session.turns:
         lines = []
         for past in session.turns:
-            lines += [f"Customer: {past.message}", f"You: {past.reply}"]
+            lines += [f"Customer: {past.message}"] + ([f"(meaning: {past.question})"] if past.question else []) + [f"You: {past.reply}"]
             lines += [f"(found with: {query})" for query in past.queries[-2:]]
         history = "Conversation so far:\n" + "\n".join(lines) + "\n\n"
-    matches = "; ".join(similar_values(schema, message)) or "none"
-    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
-    return prompts.CUSTOMER_TURN.format(history=history, matches=matches, message=message,
-                                        today=today.strftime("%A, %Y-%m-%d, %H:%M IST"))
+    matches = "\n".join(similar_values(schema, turn)) or "none"
+    today = datetime.datetime.now(ZoneInfo(config.TIMEZONE))
+    return prompts.CUSTOMER_TURN.format(history=history, matches=matches, message=turn.message,
+                                        today=today.strftime("%A, %Y-%m-%d, %H:%M"))
 
 
-def similar_values(schema: Schema, message: str) -> list[str]:
-    """Compare single words and neighbouring pairs in the message with values in the database."""
-    tokens = re.findall(r"[\w'+.-]+", message.lower())[:40]
+def similar_values(schema: Schema, turn: Turn) -> list[str]:
+    """Compare the customer's words, and neighbouring pairs of them, with values in the database.
+
+    Each line says whether the words fit exactly or only roughly. Rough fits are kept in `turn.guesses`.
+    """
+    tokens = re.findall(r"[\w'+.-]+", turn.message.lower())[:40]
     phrases = [" ".join(pair) for pair in zip(tokens, tokens[1:]) if not FILLER & set(pair)]
     phrases += [t for t in tokens if t not in FILLER and len(t) > 2]
-    found = dict.fromkeys(hit for phrase in phrases for hit in schema.find_similar(phrase, limit=4))
-    return list(found)[:25]
+    lines, seen = [], set()
+    for phrase in phrases:
+        hits = [hit for hit in schema.matches(phrase, limit=4) if hit[:2] not in seen]
+        seen |= {hit[:2] for hit in hits}
+        if not hits:
+            continue
+        exact = any(set(words(phrase)) <= set(words(value)) for value, _, _ in hits)
+        if not exact and phrase.isalpha() and phrase not in schema.words and len(hits[0][0]) <= 40:
+            turn.guesses[phrase] = hits[0][0]
+        fits = "; ".join(f"{column} = '{value}'" for value, column, _ in hits)
+        lines.append(f"'{phrase}' {'matches' if exact else 'is only similar to'}: {fits}")
+    return lines[:15]
+
+
+def closest_word(typed: str, value: str) -> str:
+    return max(words_in(value) or {""}, key=lambda word: fuzz.ratio(typed, word))
 
 
 def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: float) -> str:
@@ -137,7 +182,7 @@ def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: floa
             found = future.result(timeout=0)
             result = found.as_text() if found.rows else prompts.NO_ROWS
             turn.queries.append(query)
-            turn.results += found.as_text() + "\n"
+            turn.results.append(found)
         except UnsafeQuery as error:
             result = f"REFUSED: {error}"
         except (TimeoutError, psycopg_pool.PoolTimeout):
@@ -146,12 +191,6 @@ def look_up(db: Database, schema: Schema, step: dict, turn: Turn, deadline: floa
             result = f"ERROR: {error.diag.message_primary or type(error).__name__}. {error.diag.message_hint or ''}"
         parts.append(f"{query}\n{result}")
     return "\n\n".join(parts) or "Nothing was looked up. Give a query, a search phrase, an answer or a handoff."
-
-
-def evidence(schema: Schema, session: Session, turn: Turn) -> str:
-    """Everything a figure in the reply may legitimately come from."""
-    past = [text for t in session.turns for text in (t.message, t.results)]
-    return "\n".join([schema.full_rows, turn.results, turn.message, *past])
 
 
 def handoff(reply: str = "") -> Reply:
@@ -172,5 +211,5 @@ def plain_text(reply: str) -> str:
 
 def as_text(step: dict) -> str:
     if step["action"] == "lookup":
-        return "lookup\n" + "\n".join(step["search_phrases"] + step["queries"])
+        return f"({step['question']})\nlookup\n" + "\n".join(step["search_phrases"] + step["queries"])
     return f"{step['action']}\n{step['reply']}"

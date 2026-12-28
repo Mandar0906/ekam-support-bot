@@ -15,8 +15,10 @@ from . import config
 STEP = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["reasoning", "action", "queries", "search_phrases", "reply"],
+    "required": ["question", "reasoning", "action", "queries", "search_phrases", "reply"],
     "properties": {
+        "question": {"type": "string", "description": "The customer's message as one complete question in English: spelling "
+                     "corrected, Hinglish translated, and every detail still in force from earlier turns filled in."},
         "reasoning": {"type": "string", "description": "One or two short sentences."},
         "action": {"type": "string", "enum": ["lookup", "answer", "handoff"]},
         "queries": {"type": "array", "items": {"type": "string"}, "description": "SELECT statements, for lookup."},
@@ -63,11 +65,6 @@ def ask(system: str, messages: list[dict], timeout: float, schema: dict = STEP) 
     finally:
         pool.shutdown(wait=False)
     raise ModelError(f"Model call failed: {error}")
-
-
-def busy() -> bool:
-    """True while two or more models are over their limit or struggling, so optional calls are best skipped."""
-    return sum(until > time.monotonic() for until in _resting_until.values()) >= 2
 
 
 def _in_order() -> list[str]:
