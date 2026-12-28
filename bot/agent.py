@@ -93,12 +93,15 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
         except ModelError as error:
             log.warning("stopping early: %s", error)
             break
-        ready = handoff()   # the model has moved on, so an earlier draft no longer stands
+        draft, ready = ready, handoff()   # the model has moved on, so an earlier draft no longer stands
         messages.append({"role": "assistant", "content": as_text(step)})
         turn.question = step["question"] or turn.question
 
         if step["action"] == "lookup":
             feedback, reviewed = look_up(db, schema, step, turn, deadline), False
+        elif step["action"] == "handoff" and reviewed and states_a_figure(step["reply"], turn.message) \
+                and not faults(step["reply"], schema, session, turn):
+            return draft   # the review repeated the facts and only filed them as a hand-off, so the answer stands
         elif step["action"] == "handoff" or admits_ignorance(step["reply"], turn.message):
             return handoff(step["reply"])
         elif wrong := faults(step["reply"], schema, session, turn):
@@ -121,7 +124,12 @@ def work_out_reply(db: Database, session: Session, turn: Turn, deadline: float) 
 def admits_ignorance(reply: str, message: str) -> bool:
     """True for "I don't have details on that", unless an answer with a figure of its own comes first."""
     admission = NOT_KNOWN.search(reply)
-    return bool(admission) and not set(re.findall(r"\d+", reply[:admission.start()])) - set(re.findall(r"\d+", message))
+    return bool(admission) and not states_a_figure(reply[:admission.start()], message)
+
+
+def states_a_figure(reply: str, message: str) -> bool:
+    """True when the reply contains a figure that the customer did not give."""
+    return bool(set(re.findall(r"\d+", reply)) - set(re.findall(r"\d+", message)))
 
 
 def skips_a_figure(reply: str, turn: Turn) -> bool:

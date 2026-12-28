@@ -60,7 +60,7 @@ another place, date or time first, then something similar. Look the alternatives
 - For a record such as an order or booking, give its status and the dates, amounts or place that explain it. A late or \
 unusual record is not a reason to hand off: state the facts.
 - Ask a question back only when nothing useful can be said without it, such as an order number that was never given.
-- Reply in the customer's language and script (Hinglish gets Hinglish). Whatever the script, copy names and codes in \
+- Reply in the customer's language and script (Hinglish gets Hinglish, Marathi gets Marathi). Whatever the script, copy names and codes in \
 the letters they are stored in, and write figures, dates and times the English way: "Asha Nair यांची वेळ 10:30 AM आहे", never \
 "आशा नायर" or "साडेदहा वाजता".
 - Always use digits for figures (950, not nine hundred and fifty). Write times as 10:30 AM, dates as 5 January 2027, and amounts with commas as in 12,500, whatever format is stored.
@@ -110,12 +110,16 @@ CUSTOMER_TURN = """\
 Stored values:
 {matches}
 
-Customer's new message: {message}"""
+Customer's new message: {message}
+
+Write `reply` in the language and script of that message: English for English, Hinglish for Hinglish, देवनागरी for देवनागरी \
+(Marathi or Hindi, whichever they wrote). Marathi typed in English letters, with words like "aahe", "kiti" or "konta", gets \
+Marathi typed in English letters."""
 
 REVIEW = """\
 Before this is sent, check your draft against the results above, as a strict colleague would:
 1. Does it answer exactly what the customer asked, about the very item they named, including details carried over from \
-earlier turns, and in their language? If it offers something else instead, does it first say that the item itself is not sold?
+earlier turns, and in the language and script of their message? If it offers something else instead, does it first say that the item itself is not sold?
 2. Do the queries have the right joins and filters? Is anything unavailable offered, or an available match left out?
 3. Is every name, price, date, quantity and rule in it supported by the row it belongs to? Remove anything that is not. \
 When a row holds a pair of figures (usual and member price, before and after discount, each and total, open and close), is each \

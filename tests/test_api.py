@@ -106,6 +106,16 @@ def test_a_reply_in_an_indian_script_is_always_reviewed(monkeypatch):
     assert say("kavya rao fees", "m1")["handoff"] is False and "check your draft" in shown[2]
 
 
+def test_a_review_that_repeats_the_facts_does_not_become_a_handoff(monkeypatch):
+    script(monkeypatch, FEE, KAVYA, {"action": "handoff", "reply": "The fee is Rs 900. A team member will help you."})
+    assert say("kavya rao fees", "r1") == {"answer": KAVYA["reply"], "handoff": False}
+    for doubt in ("A team member will help you.", "The fee is Rs 950. A team member will help you."):
+        script(monkeypatch, FEE, KAVYA, {"action": "handoff", "reply": doubt})
+        assert say("kavya rao fees", "r2" + doubt)["handoff"] is True
+    script(monkeypatch, FEE, {"action": "handoff", "reply": "You paid Rs 900. A team member will refund you."})
+    assert say("refund my kavya rao fees", "r3")["handoff"] is True
+
+
 def test_a_figure_the_reply_skips_forces_a_review(monkeypatch):
     monkeypatch.setattr(agent, "can_afford_extra", lambda: False)
     shown = script(monkeypatch, FEE, KAVYA, {"action": "handoff"})
