@@ -1,12 +1,20 @@
 """Tests that need no database and no model."""
 import pytest
 
-from bot.agent import handoff, plain_text
-from bot.database import UnsafeQuery, check_select
-from bot.explore import Column, Table, names_suggest_link, text_hint, words
-from bot.grounding import unsupported
+from bot.agent import Session, Turn, faults, handoff, plain_text, similar_values
+from bot import prompts
+from bot.database import Result, UnsafeQuery, check_select, typed_in_columns
+from bot.explore import Column, Schema, Table, names_suggest_link, text_hint, words
+from bot.grounding import Evidence, problems
 
-EVIDENCE = "price | opens | delivered\n71459 | 21:00:00 | 2026-10-31\n4.6667 | 080-4110-2201 | 05/01/2027"
+
+
+def check(reply, *tables, said="", background=()):
+    return problems(reply, Evidence(list(tables), list(background), said, {"price"}))
+
+
+SHOP = Result(["price", "opens", "delivered", "rating", "phone", "starts", "id"],
+              [(71459, "21:00:00", "2026-10-31", 4.6667, "080-4110-2201", "05/01/2027", 7)])
 
 
 @pytest.mark.parametrize("reply", [
@@ -14,15 +22,54 @@ EVIDENCE = "price | opens | delivered\n71459 | 21:00:00 | 2026-10-31\n4.6667 | 0
     "Rated 4.7", "Call 08041102201", "Starts 5 January 2027", "No figures at all.",
 ])
 def test_supported_figures_pass(reply):
-    assert unsupported(reply, EVIDENCE) == []
+    assert check(reply, SHOP) == []
 
 
 @pytest.mark.parametrize("reply, wrong", [
-    ("It costs Rs 71,499.", "71,499"), ("Delivered on 30 Oct 2026.", "30"), ("Delivered on 10 Nov.", "10 Nov"),
-    ("About 1.2 lakh.", "1.2 lakh"), ("We close at 8 PM.", "8"),
+    ("It costs Rs 71,499.", "71,499"), ("Delivered on 30 Oct 2026.", "30 Oct"), ("Delivered on 10 Nov.", "10 Nov"),
+    ("About 1.2 lakh.", "1.2 lakh"), ("We close at 8 PM.", "8 PM"), ("We close at 9 AM.", "9 AM"),
+    ("Only 7 left.", "7"), ("Only seven left.", "seven left"), ("We have 31 in stock.", "31"),   # an id and part of a date
 ])
 def test_invented_figures_are_caught(reply, wrong):
-    assert wrong in unsupported(reply, EVIDENCE)
+    assert any(problem.startswith(wrong) for problem in check(reply, SHOP))
+
+
+SLOTS = Result(["name", "city", "fee", "seats_left", "day"], [
+    ("Dr Asha Nair", "Kochi", 900, 14, "2027-01-05"), ("Dr Ravi Menon", "Thrissur", 600, 9, "2027-01-09")])
+
+
+@pytest.mark.parametrize("reply", [
+    "Dr Asha Nair charges Rs 900 and Dr Ravi Menon charges Rs 600.", "There are 14 seats with Asha, and 9 seats with Ravi.",
+    "Kochi has 14 left but Thrissur has 9 left.", "5 January has 14 seats, 9 January has 9 seats.", "The fee is Rs 900 in Kochi.",
+])
+def test_figures_beside_their_own_name_pass(reply):
+    assert check(reply, SLOTS) == []
+
+
+@pytest.mark.parametrize("reply", [
+    "Dr Asha Nair charges Rs 600 and Dr Ravi Menon charges Rs 900.", "There are 9 seats with Asha, and 14 seats with Ravi.",
+    "Kochi has 9 left but Thrissur has 14 left.", "5 January has 9 seats, 9 January has 14 seats.", "The fee is Rs 14 in Kochi.",
+    "Asha has 900 seats.",
+])
+def test_swapped_figures_are_caught(reply):
+    assert check(reply, SLOTS)
+
+
+def test_the_same_number_in_an_unrelated_table_does_not_excuse_a_swap():
+    rules = Result(["rule"], [("Cancel 9 hours before.",)])
+    assert check("Asha has 9 seats left.", SLOTS, background=[rules])
+
+
+def test_wrong_names_are_caught():
+    assert "Neha" in check("Dr Neha Nair charges Rs 900.", SLOTS)[0]
+    assert check("Our Kochi doctor is Dr Asha Nair. Please come on Monday.", SLOTS) == []
+    assert check("Yes, Neha, it is Rs 900.", SLOTS, said="I am Neha") == []
+
+
+def test_a_figure_typed_into_the_query_is_no_evidence():
+    sql = "SELECT 500 AS price, fee * 2 AS double, CURRENT_DATE - 3 AS day, count(*) FROM doctors"
+    assert typed_in_columns(sql) == {"price"}
+    assert check("It is Rs 500.", Result(["price"], [(500,)], typed_in={"price"}))
 
 
 @pytest.mark.parametrize("sql", [
@@ -62,3 +109,38 @@ def test_replies_follow_the_contract():
     assert plain_text("**Rs 500** for:\n- one\n- two") == "Rs 500 for:\none\ntwo"
     assert len(plain_text("A sentence. " * 200)) <= 1000
     assert "2 hours" not in handoff("Someone will call in 2 hours.").answer and handoff("x").handoff is True
+
+
+def test_prompt_has_no_examples_from_the_practice_business():
+    text = " ".join(v for v in vars(prompts).values() if isinstance(v, str)).lower()
+    assert not [w for w in ("furniture", "sofa", "mattress", "wardrobe", "seater", "rug", "warranty", "in blue", "1,08,299") if w in words(text) or f"{w} " in text]
+
+
+def test_rough_and_exact_matches_are_told_apart():
+    schema = Schema({}, [], [("Dermatology", "specialities.title"), ("Python Foundations", "crs.ttl")])
+    turn = Turn("dermatolgy ka doctor hai kya")
+    assert similar_values(schema, turn) == ["'dermatolgy' is only similar to: specialities.title = 'Dermatology'"]
+    assert turn.guesses == {"dermatolgy": "Dermatology"}
+    turn = Turn("python foundation kitne ka hai")
+    assert "matches" in similar_values(schema, turn)[0] and turn.guesses == {}
+
+
+def test_a_guessed_name_must_be_said():
+    schema = Schema({}, [], [])
+    turn = Turn("dermatolgy fees", queries=["SELECT fee FROM d WHERE title = 'Dermatology'"], guesses={"dermatolgy": "Dermatology"},
+                results=[Result(["fee"], [(900,)])])
+    assert "took it to mean 'Dermatology'" in faults("It is Rs 900.", schema, Session(), turn)[0]
+    assert faults("A Dermatology visit is Rs 900.", schema, Session(), turn) == []
+
+
+def test_cheapest_must_come_from_sql():
+    turn = Turn("sabse sasta test?", queries=["SELECT name, price FROM tests"], results=[Result(["name", "price"], [("Sugar", 100)])])
+    assert "ORDER BY" in faults("Sugar at Rs 100.", Schema({}, [], []), Session(), turn)[0]
+    turn.queries = ["SELECT name, price FROM tests ORDER BY price LIMIT 1"]
+    assert faults("Sugar at Rs 100.", Schema({}, [], []), Session(), turn) == []
+
+
+def test_counting_and_adding_must_come_from_sql():
+    rows = Result(["name", "price"], [("Sugar", 100), ("Iron", 250), ("Zinc", 300)])
+    assert check("We have 3 tests.", rows) and check("Together that is Rs 350.", rows)
+    assert check("Together that is Rs 350.", rows, Result(["total"], [(350,)])) == []

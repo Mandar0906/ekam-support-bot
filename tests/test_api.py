@@ -1,15 +1,20 @@
 """End-to-end tests of the API and the agent loop, with a scripted stand-in for the model.
 
 Needs a PostgreSQL server: TEST_DATABASE_SERVER=postgresql://postgres@localhost:5432 pytest
-The clinic, tours and courses databases must be loaded first (see evals/README.md).
+The four databases in evals/businesses, and an empty one called blank, must be loaded first (see evals/README.md).
 """
+import datetime
+import json
 import os
+import pathlib
+import time
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from bot import agent, api, explore
+from bot import agent, api, config, explore, llm, prompts
 from bot.database import connect
 from bot.explore import get_schema
 from bot.llm import ModelError
@@ -28,7 +33,7 @@ def script(monkeypatch, *steps):
         step = remaining.pop(0)
         if isinstance(step, Exception):
             raise step
-        return {"reasoning": "", "queries": [], "search_phrases": [], "reply": "", **step}
+        return {"question": "", "reasoning": "", "queries": [], "search_phrases": [], "reply": "", **step}
 
     monkeypatch.setattr(agent, "ask", fake_ask)
     return shown
@@ -57,14 +62,41 @@ def test_invented_price_is_sent_back_then_handed_off(monkeypatch):
 
 
 def test_follow_up_sees_the_conversation(monkeypatch):
-    script(monkeypatch, FEE, *[{"action": "answer", "reply": "Rs 900."}] * 2)
+    script(monkeypatch, {**FEE, "question": "What does Dr Kavya Rao charge?"}, *[{"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}] * 2)
     say("kavya fees?", "c")
-    shown = script(monkeypatch, {"action": "answer", "reply": "Still Rs 900."})
+    shown = script(monkeypatch, *[{"action": "answer", "reply": "Still Rs 900."}] * 2)
     assert say("sure?", "c")["handoff"] is False
-    assert "Customer: kavya fees?" in shown[0]
-    shown = script(monkeypatch, {"action": "answer", "reply": "Hello!"})
+    assert "Customer: kavya fees?" in shown[0] and "(meaning: What does Dr Kavya Rao charge?)" in shown[0] and "consult_fee" in shown[0]
+    shown = script(monkeypatch, *[{"action": "answer", "reply": "Hello!"}] * 2)
     say("hi", "another session")
     assert "kavya" not in shown[0]
+
+
+def test_every_answer_is_reviewed_even_when_models_are_struggling(monkeypatch):
+    monkeypatch.setattr(llm, "_resting_until", {model: time.monotonic() + 99 for model in config.MODELS})
+    shown = script(monkeypatch, FEE, *[{"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}] * 2)
+    assert say("kavya rao fees", "g")["handoff"] is False and "check your draft" in shown[2]
+
+
+def test_an_answer_that_cannot_be_reviewed_in_time_is_handed_off(monkeypatch):
+    script(monkeypatch, FEE, {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."}, ModelError("timeout"))
+    assert say("kavya rao fees", "h") == {"answer": prompts.HANDOFF_REPLY, "handoff": True}
+    script(monkeypatch, FEE, {"action": "answer", "reply": "Dr Kavya Rao charges Rs 900."})
+    monkeypatch.setattr(config, "MAX_STEPS", 2)
+    assert say("kavya rao fees", "i")["handoff"] is True
+
+
+def test_a_draft_changed_after_the_review_is_reviewed_again(monkeypatch):
+    good, bad = ({"action": "answer", "reply": f"Dr Kavya Rao charges Rs {fee}."} for fee in (900, 950))
+    shown = script(monkeypatch, FEE, good, bad, good, good)
+    assert say("kavya rao fees", "j")["handoff"] is False
+    assert ["check your draft" in text for text in shown] == [False, False, True, False, True]
+
+
+def test_swapped_fees_never_reach_the_customer(monkeypatch):
+    both = {"action": "lookup", "queries": ["SELECT name, consult_fee FROM doctors WHERE spec_id = 1"]}
+    shown = script(monkeypatch, both, {"action": "answer", "reply": "Dr Kavya Rao is Rs 600 and Dr Arjun Pillai is Rs 900."}, {"action": "handoff"})
+    assert say("skin doctor fees", "k")["handoff"] is True and "600 is not in the row for Dr Kavya Rao" in shown[2]
 
 
 def test_bad_sql_is_explained_to_the_model(monkeypatch):
@@ -89,12 +121,18 @@ def test_bad_requests():
 
 
 @pytest.mark.parametrize("name, expected", [
-    ("tours", {("Bookings.Departure", "Departures.DepartureID"), ("Departures.Pkg", "TourPackages.PackageCode"), ("Departures.GuideRef", "Guides.GuideCode")}),
-    ("courses", {("batch.crs_id", "crs.cid"), ("batch.tchr_id", "tchr.tid"), ("enrol.stu_id", "stu.sid"), ("enrol.batch_id", "batch.bid")}),
+    ("tours", {("Bookings.Departure", "Departures.DepartureID"), ("Departures.Pkg", "TourPackages.PackageCode"), ("Departures.GuideRef", "Guides.GuideCode"),
+               ("Add-On Extras (2027) %.For Package", "TourPackages.PackageCode")}),
+    ("courses", {("batch.crs_id", "crs.cid"), ("batch.tchr_id", "tchr.tid"), ("enrol.stu_id", "stu.sid"), ("enrol.batch_id", "batch.bid"),
+                 ("v_fee.ttl", "crs.ttl"), ("crs.ttl", "v_fee.ttl")}),
 ])
 def test_undeclared_links_are_found(name, expected):
     links = get_schema(connect(f"{SERVER}/{name}")).links
     assert {(f"{x.table.split('.')[1]}.{x.column}", f"{x.to_table.split('.')[1]}.{x.to_column}") for x in links} == expected
+
+
+def explored(name):
+    return explore.explore(connect(f"{SERVER}/{name}"))
 
 
 def test_a_table_too_slow_to_read_does_not_block_the_rest(monkeypatch):
@@ -106,5 +144,73 @@ def test_a_table_too_slow_to_read_does_not_block_the_rest(monkeypatch):
         original(db, table)
 
     monkeypatch.setattr(explore, "profile", slow_for_doctors)
-    text = explore.explore(connect(f"{SERVER}/clinic")).text
+    monkeypatch.setattr(explore, "try_to", lambda work, *args: work(*args))
+    text = explored("clinic").text
     assert "TABLE doctors (many rows)" in text and "consult_fee" in text and "ALL ROWS" in text
+
+
+def test_odd_columns_are_described_and_broken_parts_are_skipped():
+    schema = explored("clinic")
+    tables = {table.name: table for table in schema.tables.values()}
+    assert tables["visitor_log"].rows == 0
+    assert list(tables["doctor_ratio"].columns) == ["name"]   # its other column divides by zero
+    assert "dead_feed" not in tables                          # nothing in it can be read
+    rooms = tables["Ward-Rooms"]
+    assert len(rooms.columns) == 9 and rooms.columns["kind"].values == ["private", "general", "intensive care"]
+    assert "infinity" in schema.text and "attendant_bed" in schema.text
+    assert ("private", 'Ward-Rooms.kind') in [(value, column.replace('"', "")) for value, column in schema.index]
+
+
+def test_unusual_table_names_and_an_empty_database():
+    assert 'TABLE "Add-On Extras (2027) %" (4 rows)' in explored("tours").text and "₹4,500" in explored("tours").text
+    assert "broken" not in explored("courses").tables["academy.v_fee"].columns
+    assert explored("blank").tables == {}
+
+
+def test_losing_the_connection_is_not_mistaken_for_a_broken_table(monkeypatch):
+    def lost(db, table):
+        raise psycopg.OperationalError("connection lost")
+
+    monkeypatch.setattr(explore, "profile", lost)
+    with pytest.raises(psycopg.OperationalError):
+        explored("clinic")
+
+
+def test_results_are_cut_off_inside_the_database(monkeypatch):
+    db = connect(f"{SERVER}/clinic")
+    result = db.run_model_query("SELECT repeat('x', 100000) AS big, n FROM generate_series(1, 2000) n ORDER BY n DESC")
+    assert result.truncated and result.rows[0][1] == 2000 and len(result.rows[0][0]) == config.MAX_CELL_CHARS
+    assert sum(len(row[0]) for row in result.rows) <= config.MAX_RESULT_CHARS and "MORE ROWS EXIST" in result.as_text()
+    assert len(db.run_model_query("SELECT n FROM generate_series(1, 200) n").rows) == config.MAX_ROWS
+
+
+def test_queries_with_repeated_names_comments_and_odd_types_work():
+    db = connect(f"{SERVER}/clinic")
+    query = """SELECT kind, kind, spot, bookable, extras, valid_to, "₹/night" FROM "Ward-Rooms" ORDER BY "₹/night" DESC -- dearest first"""
+    result = db.run_model_query(query)
+    assert result.columns[:2] == ["kind", "kind"] and result.rows[0][0] == "intensive care" and result.rows[0][5] == "infinity"
+    assert db.run_model_query("SELECT current_setting FROM (SELECT 1 AS current_setting) x").rows == [(1,)]
+
+
+def test_today_is_the_customers_today():
+    db = connect(f"{SERVER}/clinic")
+    today = datetime.datetime.now(ZoneInfo(config.TIMEZONE)).date().isoformat()
+    assert db.run_model_query("SELECT CURRENT_DATE").rows == [(today,)]
+
+
+@pytest.mark.parametrize("name", ["clinic", "tours", "courses", "salon"])
+def test_eval_businesses_have_well_formed_questions(name):
+    cases = json.loads((pathlib.Path(__file__).parent.parent / f"evals/businesses/{name}.json").read_text())
+    assert [case["no"] for case in cases] == list(range(1, len(cases) + 1))
+    assert sum(case["handoff"] for case in cases) >= 5 and all(case["expected_answer"] for case in cases)
+
+
+@pytest.mark.parametrize("name, sql, expected", [   # the expected answers to the newer questions, worked out by the database
+    ("clinic", """SELECT "₹/night", beds_free FROM "Ward-Rooms" WHERE kind = 'private' AND branch = 'BR-IND'""", (4500, 2)),
+    ("clinic", """SELECT sum(beds_free) FROM "Ward-Rooms" WHERE kind = 'intensive care'""", (1,)),
+    ("tours", """SELECT 3 * replace(replace("Rate, per head", '₹', ''), ',', '')::int FROM "Add-On Extras (2027) %" WHERE "Extra" ILIKE '%scuba%'""", (13500,)),
+    ("courses", "SELECT tot - tkn FROM academy.x_fclt WHERE f_typ = 'Reading desk'", (7,)),
+    ("courses", "SELECT fee_inr * (100 - disc_pct) / 100 FROM academy.crs WHERE ttl ILIKE '%full stack%'", (46750,)),
+])
+def test_expected_answers_match_the_data(name, sql, expected):
+    assert connect(f"{SERVER}/{name}").run_model_query(sql).rows == [expected]

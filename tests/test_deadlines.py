@@ -6,7 +6,7 @@ import pytest
 from bot import agent, config, explore, llm
 from bot.database import Result
 
-FORM = '{"reasoning": "", "action": "answer", "queries": [], "search_phrases": [], "reply": "Hi"}'
+FORM = '{"question": "", "reasoning": "", "action": "answer", "queries": [], "search_phrases": [], "reply": "Hi"}'
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def test_slow_query_does_not_hold_up_the_others():
             time.sleep(1.5 if sql == "slow" else 0)
             return Result(["n"], [(7,)])
 
-    started, turn = time.monotonic(), agent.Turn("", "")
+    started, turn = time.monotonic(), agent.Turn("")
     step = {"search_phrases": [], "queries": ["slow", "quick"]}
     text = agent.look_up(SlowDatabase(), None, step, turn, deadline=time.monotonic() + 3.5)
     assert time.monotonic() - started < 1.2
